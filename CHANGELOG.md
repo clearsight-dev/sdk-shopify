@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.27.0 (unreleased)
+
+- **`useCartStoreCredit().apply(amountCents, { cartId })` puts the credit on another cart**: one the app built itself,
+  such as an auction's wins cart, which exists only once its checkout starts. Store credit could only go on the
+  provider's cart, so a wins checkout couldn't take it at all. The same rules hold on the other cart (no pre-order
+  line; its country set first when it has none, keeping its email and the signed-in shopper), and the other cart is
+  read before a card is minted. The new card disables the app's earlier one, so that one also comes off the
+  provider's cart. `applied` still describes the provider's cart. Without `cartId`, nothing changes.
+
 ## 0.26.0 (2026-11-22)
 
 - **`_apptile_attribution` is trimmed to the cart.** A removal on the web store (Cart Assist shares the cart) never
