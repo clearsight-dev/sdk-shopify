@@ -37,6 +37,17 @@ const cart = {
   skipNextAdd: false,
   nextCard: 0,
 };
+/** A cart the app built itself (an auction's wins cart): no country yet, so a card needs one first. */
+const WINS_ID = 'gid://shopify/Cart/wins';
+const wins = { exists: true, cards: [], country: null, identityWrites: [], preOrder: false, nextCard: 0 };
+const winsPayload = () => ({
+  id: WINS_ID, checkoutUrl: 'https://shop/checkout/wins', note: '', attributes: [], totalQuantity: 1,
+  buyerIdentity: { countryCode: wins.country, email: 'a@example.com', phone: null },
+  lines: { nodes: [{ id: 'gid://line/w1', quantity: 1, attributes: [], sellingPlanAllocation: wins.preOrder ? { sellingPlan: { id: 'gid://shopify/SellingPlan/1', name: 'Pre-order' } } : null,
+    merchandise: { id: 'gid://shopify/ProductVariant/2', title: 'Lot', price: money('40.00') }, cost: { totalAmount: money('40.00'), amountPerQuantity: money('40.00') } }] },
+  cost: { subtotalAmount: money('40.00'), totalAmount: money('40.00') }, discountCodes: [],
+  appliedGiftCards: wins.cards, createdAt: '', updatedAt: '',
+});
 const cartPayload = () => ({
   id: 'gid://shopify/Cart/1', checkoutUrl: 'https://shop/checkout', note: '', attributes: [], totalQuantity: 1,
   buyerIdentity: { countryCode: 'US', email: null, phone: null },
@@ -84,6 +95,24 @@ global.fetch = async (url, init = {}) => {
   const name = /(?:query|mutation) (\w+)/.exec(query)?.[1] ?? 'anon';
   if (query.includes('shop {')) {
     return response(200, { data: { shop: { moneyFormat: '${{amount}}', paymentSettings: { currencyCode: 'USD' } }, localization: { country: { isoCode: 'US' } } } });
+  }
+  if ((variables?.cartId ?? variables?.id) === WINS_ID) {
+    if (name === 'CartGet') return response(200, { data: { cart: wins.exists ? winsPayload() : null } });
+    if (name === 'CartBuyerIdentityUpdate') {
+      wins.identityWrites.push(variables.buyerIdentity);
+      wins.country = variables.buyerIdentity.countryCode;
+      return response(200, { data: { cartBuyerIdentityUpdate: { cart: winsPayload(), userErrors: [] } } });
+    }
+    if (name === 'CartGiftCardCodesAdd') {
+      // Shopify takes a gift card only on a cart with a country.
+      if (wins.country) {
+        for (const code of variables.giftCardCodes) {
+          wins.cards = [...wins.cards, { id: `gid://shopify/AppliedGiftCard/w${wins.nextCard++}`, lastCharacters: code.slice(-4).toLowerCase(),
+            presentmentAmountUsed: money('12.00'), balance: money('0.00'), amountUsed: money('12.00') }];
+        }
+      }
+      return response(200, { data: { cartGiftCardCodesAdd: { cart: winsPayload(), userErrors: [] } } });
+    }
   }
   if (name === 'CartCreate') return response(200, { data: { cartCreate: { cart: cartPayload(), userErrors: [] } } });
   if (name === 'CartGet' || query.includes('cart(id:')) return response(200, { data: { cart: cartPayload() } });
@@ -313,6 +342,53 @@ await t.check('refresh() reads it again; two at once share one read', async () =
   const before = service.reads.length;
   await runAct(async () => { await Promise.all([credit.refresh(), credit.refresh()]); });
   assert.equal(service.reads.length, before + 1);
+});
+
+t.section('another cart (0.27.0: an auction’s wins cart)');
+await t.check('apply({ cartId }) puts the card on that cart, its country set first with the shopper kept', async () => {
+  const before = service.redeems.length;
+  await runAct(async () => { assert.equal(await credit.apply(1200, { cartId: WINS_ID }), true); });
+  await settle();
+  assert.equal(service.redeems.length, before + 1);
+  assert.deepEqual(wins.cards.map((c) => c.lastCharacters), [service.active.get('tok_A').toLowerCase()]);
+  assert.equal(wins.identityWrites.length, 1);
+  assert.equal(wins.identityWrites[0].countryCode, 'US');
+  assert.equal(wins.identityWrites[0].email, 'a@example.com');
+  assert.equal(wins.identityWrites[0].customerAccessToken, 'tok_A');
+  assert.equal(credit.error, null);
+});
+await t.check('… the provider’s cart is left alone, and `applied` still describes it', () => {
+  assert.deepEqual(api.cart.cart.appliedGiftCards.map((c) => c.lastCharacters), ['9999']);
+  assert.equal(credit.applied, null);
+  assert.equal(credit.status, 'ready');
+});
+await t.check('the new card disables the one on the provider’s cart, so that one comes off it', async () => {
+  await runAct(async () => { assert.equal(await credit.apply(1000), true); });
+  await settle();
+  assert.equal(api.cart.cart.appliedGiftCards.length, 2);
+  wins.cards = [];
+  await runAct(async () => { assert.equal(await credit.apply(1200, { cartId: WINS_ID }), true); });
+  await settle();
+  assert.deepEqual(api.cart.cart.appliedGiftCards.map((c) => c.lastCharacters), ['9999']);
+  assert.equal(wins.cards.length, 1);
+  assert.equal(wins.identityWrites.length, 1, 'a cart with a country is not written again');
+});
+await t.check('a cart that isn’t there: cart_refused, and nothing minted', async () => {
+  wins.exists = false;
+  const before = service.redeems.length;
+  await runAct(async () => { assert.equal(await credit.apply(1200, { cartId: WINS_ID }), false); });
+  await settle();
+  assert.equal(credit.error?.code, 'cart_refused');
+  assert.equal(service.redeems.length, before);
+  wins.exists = true;
+});
+await t.check('a cart holding a pre-order line: refused quietly, nothing minted', async () => {
+  wins.preOrder = true;
+  const before = service.redeems.length;
+  await runAct(async () => { assert.equal(await credit.apply(1200, { cartId: WINS_ID }), false); });
+  await settle();
+  assert.equal(service.redeems.length, before);
+  wins.preOrder = false;
 });
 
 t.section('another shopper');

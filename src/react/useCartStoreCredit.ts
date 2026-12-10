@@ -38,10 +38,15 @@
  *   less the gift cards already on it), no more than the balance (discount codes aren't taken off:
  *   decided 2026-10-12, Head of Engineering).
  * - **`viewed()`**: the balance is read again each time the cart comes into view (old Amore's ENG-610).
+ *
+ * **Another cart** (0.27.0): `apply(amount, { cartId })` puts the card on a cart the app built itself (an
+ * auction's wins cart, made only when its checkout starts), with the same rules there.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getCurrencyCode } from '../client';
-import { giftCardsEndingIn } from '../cart';
+import { addGiftCardsKeepingBuyer, cart as cartApi, giftCardsEndingIn } from '../cart';
+import { shop } from '../money';
+import { getConfig } from '../client';
 import { STORE_CREDIT_QUERY, sumStoreCredit, type StoreCreditAccountNode } from '../auth/storeCredit';
 import { formatMoney } from '../money';
 import { centsToMoney, DEFAULT_TILE_CREDIT_BASE_URL } from '../tileCredit';
@@ -66,8 +71,13 @@ export interface CartStoreCreditState {
    * Mints a card for `amountCents` (whole cents, more than 0) and adds it to the cart. True once it is
    * on the cart. Never rejects. No app-side upper limit: the service answers an amount over the balance
    * (`insufficient_balance`) or outside the store's limits (`validation`).
+   *
+   * `cartId` (0.27.0) puts it on another cart instead of the provider's: one the app built itself, such
+   * as an auction's wins cart, which exists only once its checkout starts. The same rules hold there
+   * (no pre-order line, the cart's country set first when it has none). `applied` keeps describing the
+   * provider's cart.
    */
-  apply: (amountCents: number) => Promise<boolean>;
+  apply: (amountCents: number, options?: { cartId?: string }) => Promise<boolean>;
   /** Takes the app's card off the cart, leaving any other gift card. True once it is off. Never rejects. */
   remove: () => Promise<boolean>;
   /** Reads the balance again (a screen coming into view). Joins a read already on its way. Never rejects. */
@@ -307,14 +317,24 @@ export function useCartStoreCredit(): CartStoreCreditState {
     return entry.done;
   }, [readAfterWrite]);
 
-  const apply = useCallback((amountCents: number): Promise<boolean> => {
+  const apply = useCallback((amountCents: number, options?: { cartId?: string }): Promise<boolean> => {
     const forOwner = ownerRef.current;
     if (!forOwner || source !== 'tile') return Promise.resolve(false);
+    const otherCartId = options?.cartId && options.cartId !== cartRef.current.cart?.id ? options.cartId : null;
     // Credit can't go on a cart holding a pre-order line: the panel says why, so nothing more is said.
-    if (cartHoldsPreOrder(cartRef.current.cart)) return Promise.resolve(false);
+    if (!otherCartId && cartHoldsPreOrder(cartRef.current.cart)) return Promise.resolve(false);
     return runOne('applying', forOwner, async () => {
       if (!Number.isSafeInteger(amountCents) || amountCents <= 0) {
         throw new TileCreditError('validation', 'The amount must be more than zero');
+      }
+      // Another cart is read before anything is minted: no card for a cart that isn't there or can't take it.
+      let other: Cart | null = null;
+      if (otherCartId) {
+        other = await cartApi.get(otherCartId).catch((error) => {
+          throw asCreditError(error);
+        });
+        if (!other) throw new TileCreditError('cart_refused', 'There is no cart to put the credit on');
+        if (cartHoldsPreOrder(other)) return false;
       }
       // A retry of the attempt that just failed keeps its key; anything else is a new attempt.
       const last = attempt.current;
@@ -336,7 +356,19 @@ export function useCartStoreCredit(): CartStoreCreditState {
 
       let onCart: Cart | null;
       try {
-        onCart = await cartRef.current.addGiftCardCodes([redeemed.code]);
+        if (other) {
+          const customer = customerRef.current;
+          const added = await addGiftCardsKeepingBuyer(other, [redeemed.code], {
+            countryCode: async () => getConfig().country || (await shop.countryCode()) || 'US',
+            customerAccessToken: customer.loggedIn ? await customer.getAccessToken().catch(() => null) : null,
+          });
+          if (added.notApplied.length) {
+            throw new TileCreditError('cart_refused', `Shopify didn't apply the gift card ending in ${redeemed.last4}`);
+          }
+          onCart = added.cart;
+        } else {
+          onCart = await cartRef.current.addGiftCardCodes([redeemed.code]);
+        }
       } catch (error) {
         // A card handed back for this key that won't go on (disabled since) is never retried with it.
         if (redeemed.duplicate) attempt.current = null;
@@ -351,7 +383,13 @@ export function useCartStoreCredit(): CartStoreCreditState {
       const newCard = new Set(newCards.map((card) => card.id));
       const stale = giftCardsEndingIn(onCart, earlierEndings).filter((card) => !newCard.has(card.id));
       if (stale.length) {
-        await cartRef.current.removeGiftCards(stale.map((card) => card.id)).catch(() => undefined);
+        if (other) await cartApi.removeGiftCardCodes(onCart.id, stale.map((card) => card.id)).catch(() => undefined);
+        else await cartRef.current.removeGiftCards(stale.map((card) => card.id)).catch(() => undefined);
+      }
+      // On another cart, the provider's cart may still hold the earlier card, which no longer pays.
+      if (other) {
+        const deadOnMain = giftCardsEndingIn(cartRef.current.cart, earlierEndings);
+        if (deadOnMain.length) await cartRef.current.removeGiftCards(deadOnMain.map((card) => card.id)).catch(() => undefined);
       }
       // What the new card takes off this cart, as the cart now says.
       report('storeCredit:applied', { fill: { amount: formatMoney(totalUsed(newCards)) } });
