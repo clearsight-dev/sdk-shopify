@@ -30,6 +30,7 @@ export {
   isOrderPlacedUrl,
   REPORT_ADDRESS_CHANGES_SCRIPT,
   CHECKOUT_LABEL_STEP_TIMEOUT_MS,
+  deliveryPreferenceFor,
   type CheckoutPreparation,
   type PrepareCheckoutOptions,
 } from './checkout';
@@ -362,6 +363,7 @@ export {
   GRID_COLUMNS_STORAGE_KEY,
   type GridColumns,
   type ShopifyProviderProps,
+  type DeliveryPreferenceShopper,
   type ShopifyEvent,
   type ShopifyEventType,
   type ReportDetails,

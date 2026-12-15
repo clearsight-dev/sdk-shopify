@@ -227,6 +227,7 @@ export const cart: ShopifyCartAPI = {
         email: identity.email,
         countryCode: identity.countryCode,
         customerAccessToken: identity.customerAccessToken,
+        preferences: identity.preferences,
       },
     }, cartImages(opts));
     assertNoUserErrors('cartBuyerIdentityUpdate', data.cartBuyerIdentityUpdate.userErrors);

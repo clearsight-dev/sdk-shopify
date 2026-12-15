@@ -9,6 +9,7 @@ export {
   useShopifyMessage,
   useShopifyEvents,
   type ShopifyProviderProps,
+  type DeliveryPreferenceShopper,
   type ShopifyEvent,
   type ReportDetails,
   type CartLineChange,

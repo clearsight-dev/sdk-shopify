@@ -1289,6 +1289,37 @@ export interface ShopifyCollectionsAPI {
   products(handle: string, opts?: ListOptions): Promise<Connection<Product>>;
 }
 
+/** How an order reaches the shopper, as Shopify's checkout names it (`PreferenceDeliveryMethodType`). */
+export type DeliveryMethod = 'SHIPPING' | 'PICK_UP' | 'PICKUP_POINT';
+
+/**
+ * Shopify's `CartDeliveryPreferenceInput` (0.27.0): what checkout opens on. Only a starting point: the
+ * shopper can still change it at checkout, and that change isn't written back to the cart.
+ *
+ * - `pickupHandle` takes a pickup location's **numeric** id (`36581244987`). A `gid://shopify/Location/…`
+ *   id is ignored, and checkout picks a location near the shopper's IP instead (checked on K Marie).
+ * - Send every field you mean. `cartBuyerIdentityUpdate` keeps a field that's left out, so a move from
+ *   pickup to shipping sends `pickupHandle: []` or the old location stays.
+ */
+export interface CartDeliveryPreference {
+  deliveryMethod?: DeliveryMethod[];
+  pickupHandle?: string[];
+  coordinates?: { latitude: number; longitude: number; countryCode: string };
+}
+
+/** Shopify's `CartBuyerIdentityInput.preferences` (0.27.0). */
+export interface CartBuyerPreferences {
+  delivery?: CartDeliveryPreference;
+}
+
+/**
+ * The delivery a signed-in shopper's checkout should open on, as the app knows it (`ShopifyProvider`'s
+ * `deliveryPreference`, 0.27.0). `locationId` is the pickup location, numeric or `gid://shopify/Location/…`.
+ */
+export type DeliveryChoice =
+  | { method: 'SHIPPING' }
+  | { method: 'PICK_UP'; locationId?: string | null };
+
 export interface ShopifyCartAPI {
   /**
    * `attributes` and `buyerIdentity` are accepted HERE and not only afterwards because both are
@@ -1305,6 +1336,8 @@ export interface ShopifyCartAPI {
       phone?: string;
       countryCode?: string;
       customerAccessToken?: string;
+      /** The delivery checkout opens on (0.27.0). See `CartBuyerPreferences`. */
+      preferences?: CartBuyerPreferences;
     };
   }, opts?: ImageOptions): Promise<Cart>;
   /** Null if the cart expired. */
@@ -1315,7 +1348,7 @@ export interface ShopifyCartAPI {
   applyDiscountCodes(cartId: string, codes: string[], opts?: ImageOptions): Promise<Cart>;
   setBuyerIdentity(
     cartId: string,
-    identity: { email?: string; countryCode?: string; customerAccessToken?: string },
+    identity: { email?: string; countryCode?: string; customerAccessToken?: string; preferences?: CartBuyerPreferences },
     opts?: ImageOptions
   ): Promise<Cart>;
   /**
