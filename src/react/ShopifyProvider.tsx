@@ -44,6 +44,7 @@ import type {
   Cart,
   CartLine,
   CartAttribute,
+  CartBuyerPreferences,
   CartLineAttribute,
   CartLineGuard,
   CartLineInput,
@@ -51,6 +52,7 @@ import type {
   CartPolicy,
   CartWriteResult,
   Customer,
+  DeliveryChoice,
   MessageResolver,
   Product,
   RecentlyViewedOptions,
@@ -150,6 +152,8 @@ interface CartState {
     email?: string;
     countryCode?: string;
     customerAccessToken?: string;
+    /** The delivery checkout opens on (0.27.0). `deliveryPreferenceFor` builds it from a `DeliveryChoice`. */
+    preferences?: CartBuyerPreferences;
   }) => Promise<boolean>;
   /**
    * Adds gift-card codes to the cart and keeps the cards already on it (`cartGiftCardCodesAdd`), in
@@ -618,6 +622,14 @@ const INFO_EVENTS: ReadonlySet<ShopifyEventType> = new Set<ShopifyEventType>([
   "cart:reservationExpired",
 ]);
 
+/** What `ShopifyProvider`'s `deliveryPreference` is given (0.27.0): the signed-in shopper. */
+export interface DeliveryPreferenceShopper {
+  kind: AuthMethod;
+  email: string | null;
+  /** A Customer Account API GraphQL call for this shopper. Throws for a `password` session. */
+  request: <T>(query: string, variables?: Record<string, unknown>) => Promise<T>;
+}
+
 export interface ShopifyProviderProps {
   children: ReactNode;
   config: ShopifyConfig;
@@ -689,6 +701,16 @@ export interface ShopifyProviderProps {
    * Cart Assist a reset would lose the shopper's cart for good.
    */
   resetCartOnSignOut?: boolean;
+  /**
+   * The delivery a signed-in shopper's checkout opens on (0.27.0, ENG-1222), such as the one their last
+   * order used. Asked each time `useCheckout().prepare` attaches the signed-in shopper, and sent in that
+   * same buyer-identity write as Shopify's `preferences.delivery` (`deliveryPreferenceFor`). Checkout only
+   * starts there: the shopper can still change it. Gets the session's kind, email and `request` (a
+   * Customer Account API call, `shopify` sessions only) to read where the app keeps the choice, such as a
+   * customer metafield. Null: checkout chooses, as before; so does one that fails or takes longer than
+   * `CHECKOUT_LABEL_STEP_TIMEOUT_MS`. Not asked when signed out. Read at the checkout. Unset: nothing sent.
+   */
+  deliveryPreference?: (shopper: DeliveryPreferenceShopper) => Promise<DeliveryChoice | null | undefined>;
   /**
    * How shoppers sign in. Unset: email and password only, as before. `method` can change while the
    * app runs: `password` for App Store review, `shopify` for shoppers.
@@ -769,6 +791,7 @@ export function ShopifyProvider({
   cartPolicy,
   cartAttributes,
   resetCartOnSignOut = false,
+  deliveryPreference,
   auth,
   storeCredit,
   attribution,
@@ -1588,6 +1611,7 @@ export function ShopifyProvider({
     email?: string;
     countryCode?: string;
     customerAccessToken?: string;
+    preferences?: CartBuyerPreferences;
   }): Promise<boolean> => {
     // Deliberately does NOT create a cart — that would mint an empty one checkout never sees.
     if (!cart?.id) return false;
@@ -1952,6 +1976,9 @@ export function ShopifyProvider({
     emit("checkout:paymentFailed", { error: paymentError });
   }, [emit]);
 
+  const deliveryPreferenceRef = useRef(deliveryPreference);
+  deliveryPreferenceRef.current = deliveryPreference;
+
   // Every step handed in from here, so `prepareCheckout` is tested without React (test/checkout-prepare).
   const checkoutPrepare = useCallback((options?: PrepareCheckoutOptions): Promise<CheckoutPreparation> =>
     prepareCheckout({
@@ -1962,6 +1989,14 @@ export function ShopifyProvider({
       email: sessionState.customer?.email ?? null,
       getAccessToken: session.getAccessToken,
       setBuyerIdentity: cartSetBuyerIdentity,
+      // The shopper's delivery, in the same write (0.27.0). Read at the checkout, so a new function counts.
+      deliveryPreference: deliveryPreferenceRef.current && sessionState.kind
+        ? async () => (await deliveryPreferenceRef.current?.({
+          kind: sessionState.kind as AuthMethod,
+          email: sessionState.customer?.email ?? null,
+          request: session.customerAccountRequest,
+        })) ?? null
+        : undefined,
       reportCheckoutStarted: checkoutStarted,
       // The cart's attribution lands first, then the provider's own cartAttributes (Freckled Poppy's
       // labelCartForCheckout). Each queued behind pending cart writes.

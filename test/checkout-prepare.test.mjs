@@ -12,7 +12,7 @@ Object.defineProperty(global, 'navigator', { value: dom.window.navigator, config
 global.localStorage = dom.window.localStorage;
 global.IS_REACT_ACT_ENVIRONMENT = true;
 
-const { prepareCheckout, CHECKOUT_LABEL_STEP_TIMEOUT_MS } = await import('../dist/checkout.js');
+const { prepareCheckout, deliveryPreferenceFor, CHECKOUT_LABEL_STEP_TIMEOUT_MS } = await import('../dist/checkout.js');
 
 const t = harness('checkout: getting the cart ready (prepareCheckout, useCheckout().prepare)');
 
@@ -192,6 +192,70 @@ await t.check('anything else that throws (here the app\'s own hasLapsedHold) is 
 // ── useCheckout().prepare through the provider ──────────────────────────────
 
 const money = (amount) => ({ amount, currencyCode: 'USD' });
+t.section('prepareCheckout: the delivery checkout opens on (0.27.0, ENG-1222)');
+const SHIP = { delivery: { deliveryMethod: ['SHIPPING'], pickupHandle: [] } };
+const PICKUP = (id) => ({ delivery: { deliveryMethod: ['PICK_UP'], pickupHandle: id ? [id] : [] } });
+await t.check('deliveryPreferenceFor: shipping clears the pickup location; pickup takes the numeric id, from a gid too', () => {
+  assert.deepEqual(deliveryPreferenceFor({ method: 'SHIPPING' }), SHIP);
+  assert.deepEqual(deliveryPreferenceFor({ method: 'PICK_UP', locationId: '36581244987' }), PICKUP('36581244987'));
+  assert.deepEqual(deliveryPreferenceFor({ method: 'PICK_UP', locationId: 'gid://shopify/Location/36581244987' }), PICKUP('36581244987'));
+  assert.deepEqual(deliveryPreferenceFor({ method: 'PICK_UP', locationId: ' 36581244987 ' }), PICKUP('36581244987'));
+});
+await t.check('deliveryPreferenceFor: pickup without a usable location is pickup alone; nothing, or an unknown method, is null', () => {
+  assert.deepEqual(deliveryPreferenceFor({ method: 'PICK_UP' }), PICKUP(null));
+  assert.deepEqual(deliveryPreferenceFor({ method: 'PICK_UP', locationId: 'Warehouse' }), PICKUP(null));
+  assert.equal(deliveryPreferenceFor(null), null);
+  assert.equal(deliveryPreferenceFor(undefined), null);
+  assert.equal(deliveryPreferenceFor({ method: 'DRONE' }), null);
+});
+await t.check('signed in: the preference goes in the same buyer-identity write as the token, email and country', async () => {
+  const { steps, log } = stepsFor({
+    signedIn: true, email: 'amber@example.com',
+    deliveryPreference: async () => ({ method: 'PICK_UP', locationId: 'gid://shopify/Location/36581244987' }),
+  });
+  assert.equal(await prepareCheckout(steps), 'ready');
+  assert.deepEqual(log, ['read', 'token', ['buyer', {
+    customerAccessToken: 'tok', email: 'amber@example.com', countryCode: 'US', preferences: PICKUP('36581244987'),
+  }], 'started']);
+});
+await t.check('signed out: the preference is not asked for', async () => {
+  let asked = false;
+  const { steps } = stepsFor({ deliveryPreference: async () => { asked = true; return { method: 'SHIPPING' }; } });
+  assert.equal(await prepareCheckout(steps), 'ready');
+  assert.equal(asked, false);
+});
+await t.check('a preference that is null, fails or runs past its time leaves it out; the shopper is still attached', async () => {
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    for (const deliveryPreference of [
+      async () => null,
+      async () => { throw new Error('metafield read failed'); },
+      () => new Promise(() => {}),
+    ]) {
+      const { steps, log } = stepsFor({ signedIn: true, deliveryPreference, labelStepTimeoutMs: 20 });
+      assert.equal(await prepareCheckout(steps), 'ready');
+      assert.deepEqual(log.find((entry) => Array.isArray(entry)), ['buyer', { customerAccessToken: 'tok', countryCode: 'US' }]);
+    }
+  } finally {
+    console.warn = warn;
+  }
+});
+await t.check('the preference is asked for while the token is read, not after it', async () => {
+  const order = [];
+  const token = deferred();
+  const { steps } = stepsFor({
+    signedIn: true,
+    getAccessToken: () => { order.push('token asked'); return token.promise; },
+    deliveryPreference: async () => { order.push('preference asked'); return { method: 'SHIPPING' }; },
+  });
+  const running = prepareCheckout(steps);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(order, ['token asked', 'preference asked']);
+  token.resolve('tok');
+  assert.equal(await running, 'ready');
+});
+
 const server = { lines: [], buyerIdentity: { countryCode: 'US', email: null, phone: null } };
 const sent = [];
 let holdRead = null;
@@ -243,6 +307,9 @@ const TestUtils = await import('react-dom/test-utils');
 const runAct = React.act ?? TestUtils.act ?? TestUtils.default.act;
 const { ShopifyProvider, useCart, useCheckout, useCustomer } = await import('../dist/index.js');
 
+/** What the provider's `deliveryPreference` answers; a test swaps it. Undefined: none, as before 0.27.0. */
+let currentDeliveryPreference = async () => undefined;
+
 /** Two buttons' worth of checkout: each Probe has its own `useCheckout()`. */
 const probes = { first: null, second: null };
 let cartApi = null;
@@ -261,7 +328,8 @@ await runAct(async () => {
   root.render(React.createElement(
     ShopifyProvider,
     { config: { storeDomain: 'shop.myshopify.com', storefrontAccessToken: 't', apiVersion: '2026-07' },
-      auth: { method: 'password', secureStorage: keychain() } },
+      auth: { method: 'password', secureStorage: keychain() },
+      deliveryPreference: (shopper) => currentDeliveryPreference(shopper) },
     React.createElement(Probe, { name: 'first' }),
     React.createElement(Probe, { name: 'second' }),
   ));
@@ -336,6 +404,23 @@ await t.check('signed in: the buyer identity carries the token, the profile\'s e
   assert.deepEqual(names(), ['CartGet', 'CartBuyerIdentityUpdate']);
   assert.deepEqual(sent[1].variables.buyerIdentity, { customerAccessToken: 'tok_pw', email: 'buyer@example.com', countryCode: 'CA' });
   assert.equal(server.buyerIdentity.countryCode, 'CA', 'the write keeps the country, so a gift card can stay');
+});
+await t.check('deliveryPreference: given the shopper, and its choice goes in the same buyer-identity write (0.27.0)', async () => {
+  let given = null;
+  currentDeliveryPreference = async (shopper) => { given = shopper; return { method: 'PICK_UP', locationId: '36581244987' }; };
+  sent.length = 0;
+  let result;
+  await runAct(async () => { result = await probes.first.prepare(); });
+  currentDeliveryPreference = async () => undefined;
+  assert.equal(result, 'ready');
+  assert.equal(given.kind, 'password');
+  assert.equal(given.email, 'buyer@example.com');
+  assert.equal(typeof given.request, 'function');
+  assert.deepEqual(names(), ['CartGet', 'CartBuyerIdentityUpdate']);
+  assert.deepEqual(sent[1].variables.buyerIdentity, {
+    customerAccessToken: 'tok_pw', email: 'buyer@example.com', countryCode: 'CA',
+    preferences: { delivery: { deliveryMethod: ['PICK_UP'], pickupHandle: ['36581244987'] } },
+  });
 });
 await t.check('the other report functions are still there', () => {
   assert.equal(typeof probes.first.reportCheckoutStarted, 'function');

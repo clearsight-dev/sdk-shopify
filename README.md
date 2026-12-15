@@ -1404,7 +1404,9 @@ else showToast("Couldn't open checkout. Try again."); // 'failed'
 3. **Together, neither able to stop checkout:**
    - the signed-in shopper is attached (`setBuyerIdentity`): their token, the profile's email when it
      has loaded, and the cart's country, sent again because the write replaces the whole identity and
-     a gift card stays only on a cart with a country. A failure leaves a guest checkout.
+     a gift card stays only on a cart with a country. A failure leaves a guest checkout. With the
+     provider's `deliveryPreference` (0.27.0), the shopper's delivery choice goes in the same write as
+     Shopify's `preferences.delivery`, so checkout opens on it (see below).
    - the cart is labelled: `flushAttribution()`, then `ensureCartAttributes` with the provider's
      `cartAttributes` (no request when they're already there). Each gets 3 seconds
      (`CHECKOUT_LABEL_STEP_TIMEOUT_MS`); one that fails or runs out of time is warned about. (Both
@@ -1414,7 +1416,34 @@ else showToast("Couldn't open checkout. Try again."); // 'failed'
 5. `'ready'`. Anything else that throws is `'failed'`. `prepare` never throws.
 
 `preparing` is true while this hook's own `prepare` runs, so only the button that started it shows a
-spinner. `prepare` keeps one identity. Tested in `test/checkout-prepare.test.mjs` (28 checks).
+spinner. `prepare` keeps one identity. Tested in `test/checkout-prepare.test.mjs` (35 checks).
+
+**The delivery checkout opens on (0.27.0).** `ShopifyProvider`'s `deliveryPreference` answers where a
+signed-in shopper's checkout should start, such as their last order's delivery. The app reads it from
+wherever it keeps it, here customer metafields through the Customer Account API:
+
+```tsx
+<ShopifyProvider
+  deliveryPreference={async ({ kind, request }) => {
+    if (kind !== 'shopify') return null;
+    const { customer } = await request<{ customer: { method: { value: string } | null; location: { value: string } | null } | null }>(
+      `{ customer {
+          method: metafield(namespace: "custom", key: "last_delivery_method") { value }
+          location: metafield(namespace: "custom", key: "last_pickup_location_id") { value }
+        } }`,
+    );
+    if (customer?.method?.value === 'PICK_UP') return { method: 'PICK_UP', locationId: customer.location?.value };
+    if (customer?.method?.value === 'SHIPPING') return { method: 'SHIPPING' };
+    return null;
+  }}
+/>
+```
+
+The shopper can still switch at checkout. Pickup takes the location's numeric id (a
+`gid://shopify/Location/…` id is turned into it; checkout ignores the `gid` form). Shipping also clears
+any pickup location already on the cart. Null, a failure, or longer than
+`CHECKOUT_LABEL_STEP_TIMEOUT_MS` leaves checkout to choose. `deliveryPreferenceFor(choice)` builds the
+`preferences` input for a `cart.setBuyerIdentity` of your own.
 
 **The outcome.** Checkout is Shopify-hosted, so the SDK cannot see the outcome. Report it from the
 webview and the configured copy comes back on the event:

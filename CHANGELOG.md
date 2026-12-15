@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.27.0 (2026-12-15)
+
+- **Checkout can open on the shopper's delivery choice (ENG-1222).** New `ShopifyProvider` prop
+  `deliveryPreference(shopper)`: the app answers a `DeliveryChoice` (`{ method: 'SHIPPING' }` or
+  `{ method: 'PICK_UP', locationId }`), and `useCheckout().prepare` sends it as Shopify's
+  `preferences.delivery` in the same buyer-identity write that attaches the signed-in shopper. It's only where
+  checkout starts: the shopper can still switch. The function gets the session's `kind`, `email` and `request`
+  (Customer Account API), so the app reads the choice from where it keeps it (a customer metafield, say). The SDK
+  names no store's data. Not asked when signed out; null, a failure, or longer than
+  `CHECKOUT_LABEL_STEP_TIMEOUT_MS` leaves checkout to choose, as before. Unset, nothing changes.
+- Written at checkout, not when the cart is made: a cart that went to checkout before gets its preference written
+  back from that checkout, and the market pin and gift-card writes replace the buyer identity.
+- **`deliveryPreferenceFor(choice)`**, exported: the `preferences` input for a choice. Pickup takes the location's
+  numeric id, from a `gid://shopify/Location/…` too (checkout ignores the `gid` form and picks one near the
+  shopper's IP); shipping sends `pickupHandle: []` so a pickup location from before doesn't stay on the cart.
+- `cart.create`'s `buyerIdentity`, `cart.setBuyerIdentity` and `useCart().setBuyerIdentity` take `preferences`.
+  New types `DeliveryMethod`, `CartDeliveryPreference`, `CartBuyerPreferences`, `DeliveryChoice`,
+  `DeliveryPreferenceShopper`.
+
 ## 0.26.0 (2026-11-22)
 
 - **`_apptile_attribution` is trimmed to the cart.** A removal on the web store (Cart Assist shares the cart) never

@@ -11,7 +11,12 @@
  * No React and no network of its own (`prepareCheckout` is handed every step), the same on web, iOS and
  * Android.
  */
-import type { Cart, CartLine } from "./types";
+import type {
+  Cart,
+  CartBuyerPreferences,
+  CartLine,
+  DeliveryChoice,
+} from "./types";
 
 
 /**
@@ -144,6 +149,33 @@ export interface CheckoutShopper {
   customerAccessToken: string;
   email?: string;
   countryCode?: string;
+  /** The delivery checkout opens on, when the app gave one (`deliveryPreference`, 0.27.0). */
+  preferences?: CartBuyerPreferences;
+}
+
+function numericLocationId(id: string | null | undefined): string | null {
+  const match = /^(?:gid:\/\/shopify\/Location\/)?(\d+)$/.exec(
+    (id ?? "").trim(),
+  );
+  return match ? match[1] : null;
+}
+
+export function deliveryPreferenceFor(
+  choice: DeliveryChoice | null | undefined,
+): CartBuyerPreferences | null {
+  if (!choice) return null;
+  if (choice.method === "SHIPPING")
+    return { delivery: { deliveryMethod: ["SHIPPING"], pickupHandle: [] } };
+  if (choice.method === "PICK_UP") {
+    const location = numericLocationId(choice.locationId);
+    return {
+      delivery: {
+        deliveryMethod: ["PICK_UP"],
+        pickupHandle: location ? [location] : [],
+      },
+    };
+  }
+  return null;
 }
 
 /**
@@ -161,6 +193,12 @@ export interface CheckoutPreparationSteps {
   email: string | null;
   /** A usable access token for the signed-in shopper (`useCustomer().getAccessToken`). */
   getAccessToken: () => Promise<string | null>;
+  /**
+   * The delivery the signed-in shopper's checkout opens on (`ShopifyProvider`'s `deliveryPreference`,
+   * 0.27.0). Left out, none is sent. Asked only when signed in; one that fails, answers null or runs past
+   * `labelStepTimeoutMs` leaves checkout to choose, as before.
+   */
+  deliveryPreference?: () => Promise<DeliveryChoice | null | undefined>;
   /** Attaches the shopper to the cart (`useCart().setBuyerIdentity`). */
   setBuyerIdentity: (shopper: CheckoutShopper) => Promise<boolean>;
   /** Marks the cart as gone to checkout (`useCheckout().reportCheckoutStarted`). */
@@ -199,21 +237,58 @@ async function withinTime(work: () => Promise<boolean>, ms: number): Promise<boo
   }
 }
 
+/** The shopper's delivery preference, or null when there's none, it fails, or it takes longer than `ms`. */
+async function deliveryPreferenceWithin(steps: CheckoutPreparationSteps, ms: number): Promise<CartBuyerPreferences | null> {
+  const ask = steps.deliveryPreference;
+  if (!ask) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      console.warn("[sdk-shopify] checkout: deliveryPreference timed out; checkout chooses the delivery");
+      resolve(null);
+    }, ms);
+  });
+  try {
+    const choice = await Promise.race([
+      ask().catch((failure) => {
+        console.warn("[sdk-shopify] checkout: deliveryPreference failed; checkout chooses the delivery", failure);
+        return null;
+      }),
+      timedOut,
+    ]);
+    return deliveryPreferenceFor(choice);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Attaches the signed-in shopper, so checkout is theirs, with their saved details. The cart's country
  * is sent again with them: the write replaces the whole buyer identity, and a gift card (store credit)
  * stays only on a cart with a country. Any failure leaves a guest checkout. Signed out, nothing.
+ *
+ * The shopper's delivery preference (0.27.0, `deliveryPreference`) goes in the same write, asked for
+ * while the token is read. Here, just before checkout opens, and not when the cart is made: a cart that
+ * went to checkout before gets its preference written back from that checkout, and other identity
+ * writes (the market, a gift card) replace it.
  */
 async function attachShopper(steps: CheckoutPreparationSteps, cart: Cart): Promise<void> {
   if (!steps.signedIn) return;
   try {
-    const token = await steps.getAccessToken();
+    const [token, preferences] = await Promise.all([
+      steps.getAccessToken(),
+      deliveryPreferenceWithin(
+        steps,
+        steps.labelStepTimeoutMs ?? CHECKOUT_LABEL_STEP_TIMEOUT_MS,
+      ),
+    ]);
     if (!token) return;
     const countryCode = cart.buyerIdentity?.countryCode ?? null;
     await steps.setBuyerIdentity({
       customerAccessToken: token,
       ...(steps.email ? { email: steps.email } : {}),
       ...(countryCode ? { countryCode } : {}),
+      ...(preferences ? { preferences } : {}),
     });
   } catch {
     // A guest checkout it is.
