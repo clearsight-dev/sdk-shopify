@@ -1746,7 +1746,7 @@ export interface ShopperApiOptions {
 
 /** `ShopifyProvider`'s `profileApi`: Apptile's photo service, which writes the shopper's profile photo. */
 export interface ProfileApiOptions {
-  /** The service's base, with no trailing slash: `https://api.apptile.io/shopify-app-proxy`. */
+  /** The service's base, with no trailing slash: `https://shopper-photo-638743550702.us-east1.run.app`. */
   baseUrl: string;
   /** The app's Apptile id, sent as `X-Shopify-App-Id`: the service finds the store from it. */
   apptileAppId: string;

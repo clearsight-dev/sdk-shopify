@@ -17,7 +17,7 @@
   a change made just before the app closed is published at the next launch. Writes go one at a time, so a stop is
   never overtaken by a re-publish.
 - **New provider props**: `profileApi: { baseUrl, apptileAppId }` (photo writes, e.g.
-  `https://api.apptile.io/shopify-app-proxy`), `shopperApi: { baseUrl }` (shares, e.g.
+  `https://shopper-photo-638743550702.us-east1.run.app`), `shopperApi: { baseUrl }` (shares, e.g.
   `https://live-selling.apptile.io/live-streaming`), `avatarCdnUrl` (default `https://cdn.apptile.io`). Without
   `profileApi` the photo is still read, `canEdit` is false and writes reject `unavailable`; without `shopperApi`
   sharing is `unavailable` and nothing is sent. Unset, nothing changes for an app.

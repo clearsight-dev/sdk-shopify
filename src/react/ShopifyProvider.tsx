@@ -793,7 +793,7 @@ export interface ShopifyProviderProps {
   shopperApi?: ShopperApiOptions;
   /**
    * Apptile's photo service, for changing the shopper's profile photo (0.28.0, `useShopperProfile().setPhoto`):
-   * `{ baseUrl: 'https://api.apptile.io/shopify-app-proxy', apptileAppId }`. Unset (or without an app id):
+   * `{ baseUrl: 'https://shopper-photo-638743550702.us-east1.run.app', apptileAppId }`. Unset (or without an app id):
    * `setPhoto` and `removePhoto` reject `unavailable`; the photo is still read from the customer's metafield.
    * Also adds `X-Shopify-App-Id` to `getShopperAuthHeaders()`. Read at each call.
    */

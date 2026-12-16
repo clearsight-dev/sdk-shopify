@@ -6,7 +6,7 @@
  * - **Headers** (`getShopperAuthHeaders`): the store's myshopify domain, the app's public Storefront token, the
  *   shopper's own Shopify token and which kind it is, plus the Apptile app id when `profileApi` is set. Each
  *   service reads the ones it needs and verifies the token with Shopify itself.
- * - **Photo writes** go to the photo service (`profileApi`, `apptile-shopify-app-proxy`), which re-encodes the
+ * - **Photo writes** go to the photo service (`profileApi`, `shopper-photo` on Cloud Run), which re-encodes the
  *   upload, puts the files on the CDN and writes the customer metafield. Reading the photo needs no call here:
  *   it comes with the customer (`profilePhoto.ts`).
  * - **Wishlist shares** go to the live backend (`shopperApi`).
@@ -374,7 +374,7 @@ export interface ProfilePhotoClient {
   getProfile(): Promise<{ shopId: string; customerId: string; photo: ShopperPhoto | null }>;
 }
 
-/** A client for `profileApi.baseUrl` (e.g. `https://api.apptile.io/shopify-app-proxy`). */
+/** A client for `profileApi.baseUrl` (e.g. `https://shopper-photo-638743550702.us-east1.run.app`). */
 export function createProfilePhotoClient(options: ShopperClientOptions): ProfilePhotoClient {
   const call = requester(options);
   return {

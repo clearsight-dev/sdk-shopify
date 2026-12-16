@@ -1251,7 +1251,7 @@ here).
   storage={AsyncStorage}
   auth={auth}
   // Changing the photo: Apptile's photo service, and the app's Apptile id.
-  profileApi={{ baseUrl: 'https://api.apptile.io/shopify-app-proxy', apptileAppId: APPTILE_APP_ID }}
+  profileApi={{ baseUrl: 'https://shopper-photo-638743550702.us-east1.run.app', apptileAppId: APPTILE_APP_ID }}
   // Sharing favourites: Apptile's live backend.
   shopperApi={{ baseUrl: 'https://live-selling.apptile.io/live-streaming' }}
   // avatarCdnUrl="https://cdn.apptile.io"        // where photos are served from (this is the default)
