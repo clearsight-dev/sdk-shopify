@@ -192,7 +192,57 @@ export {
   getCustomerMetafields,
   productMetafield,
 } from './metafields';
-export { TileCreditError } from './types';
+export { TileCreditError, ShopperError } from './types';
+export {
+  SHOPPER_PIC_PATTERN,
+  DEFAULT_AVATAR_CDN_URL,
+  AVATAR_SIZES,
+  PROFILE_PHOTO_NAMESPACE,
+  PROFILE_PHOTO_KEY,
+  avatarUrlFor,
+  isShopperPic,
+  parseProfilePhoto,
+  readProfilePhoto,
+  type ProfilePhotoSession,
+} from './profilePhoto';
+export {
+  getShopperAuthHeaders,
+  connectShopperSession,
+  shopperTokenKind,
+  shopperHeaders,
+  shopperErrorFor,
+  photoFileFor,
+  createProfilePhotoClient,
+  createWishlistShareClient,
+  type ShopperSessionLike,
+  type ShopperStoreConfig,
+  type ShopperClientOptions,
+  type ShopperCallKind,
+  type ProfilePhotoClient,
+  type WishlistShareClient,
+} from './shopper';
+export {
+  SHOPPER_PROFILE_REFRESH_MS,
+  SHOPPER_PROFILE_STORAGE_PREFIX,
+  SHOPPER_PROFILE_CURRENT_KEY,
+  createShopperProfileStore,
+  numericCustomerId,
+  type ShopperProfileStore,
+  type ShopperProfileStoreDeps,
+  type ShopperProfileState,
+  type ShopperSessionView,
+} from './shopperProfile';
+export {
+  WISHLIST_SHARE_DEBOUNCE_MS,
+  WISHLIST_SHARE_MAX_ITEMS,
+  WISHLIST_SHARE_TITLE_MAX,
+  WISHLIST_SHARE_STORAGE_PREFIX,
+  createWishlistShareStore,
+  shareableProductIds,
+  type WishlistShareStore,
+  type WishlistShareStoreDeps,
+  type WishlistShareState,
+} from './wishlistShare';
 export {
   createCustomerSession,
   customerAccountUrls,
@@ -346,6 +396,10 @@ export {
   useFavoritesPage,
   type FavoritesPage,
   type UseFavoritesPageOptions,
+  useShopperProfile,
+  useWishlistShare,
+  type ShopperProfile,
+  type WishlistSharing,
   useSignIn,
   useSignInPage,
   type SignIn,

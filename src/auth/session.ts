@@ -19,6 +19,7 @@ import { shopify } from '../shopify';
 import { assertNoUserErrors } from '../client';
 import { customerMetafieldSelection, getCustomerMetafields, normalizeMetafields } from '../metafields';
 import { classifyAuthFailure } from '../errors';
+import { PROFILE_PHOTO_SELECTION, parseProfilePhoto } from '../profilePhoto';
 import { ShopifyError } from '../types';
 import type {
   Address,
@@ -183,11 +184,15 @@ function jwtClaims(jwt: string): Record<string, unknown> | null {
 
 const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** The profile, with `customerMetafields` (0.23.0) when the app configures any. */
+/**
+ * The profile, with `customerMetafields` (0.23.0) when the app configures any, and the profile photo (0.28.0,
+ * `apptile.profile_photo`; null when the store has no such metafield or it can't be read).
+ */
 const profileQuery = () => /* GraphQL */ `
   query CustomerProfile {
     customer {
       ${customerMetafieldSelection()}
+      ${PROFILE_PHOTO_SELECTION}
       id
       firstName
       lastName
@@ -201,6 +206,8 @@ const profileQuery = () => /* GraphQL */ `
 interface RawAccountCustomer {
   id: string;
   metafields?: unknown;
+  /** `PROFILE_PHOTO_SELECTION`'s alias. */
+  apptileProfilePhoto?: { value: string | null } | null;
   firstName: string | null;
   lastName: string | null;
   emailAddress: { emailAddress: string | null; marketingState: string | null } | null;
@@ -298,6 +305,8 @@ export function toCustomer(raw: RawAccountCustomer): Customer {
     // Only SUBSCRIBED is consent; every other marketing state reads as opted out.
     acceptsMarketing: raw.emailAddress?.marketingState === 'SUBSCRIBED',
     ...(getCustomerMetafields().length ? { metafields: normalizeMetafields(raw.metafields) } : {}),
+    // Only when the answer had it, so a customer read some other way doesn't claim "no photo".
+    ...('apptileProfilePhoto' in raw ? { profilePhoto: parseProfilePhoto(raw.apptileProfilePhoto?.value) } : {}),
   };
 }
 

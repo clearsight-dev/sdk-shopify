@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.28.0 (2026-12-16)
+
+- **Shopper profile photo: `useShopperProfile()`** → `{ status, photo, pic, canEdit, avatarUrl(size),
+  setPhoto(localUri, mimeType?), removePhoto(), refresh() }`. The photo is the shopper's Shopify customer metafield
+  `apptile.profile_photo` (JSON `{ pic, urls, updatedAt }`), read inside the SDK's own profile query for both kinds of
+  sign-in (`Customer.profilePhoto`), so showing it needs no Apptile call. Cached per customer in the provider's
+  `storage` (shown at launch before any request), read again on sign-in and on return to the foreground at most every
+  10 minutes, cleared on sign-out. `setPhoto` uploads React Native `FormData` `{ uri, name, type }` (no hand-set
+  Content-Type) to Apptile's photo service, whose answer is the photo at once; a profile or read from before the
+  upload never puts the old photo back.
+- **Shared favourites: `useWishlistShare()`** → `{ status, share, shareWishlist(options?), stopSharing() }`.
+  `shareWishlist()` publishes the favourites' product GIDs in their order (newest first, up to 200) to the live
+  backend and answers `{ url }`. While shared, a favourites change on any screen re-publishes 10 s after the last
+  change; an empty list isn't published. Loaded (`GET`) on sign-in; the ids last published are kept per customer, so
+  a change made just before the app closed is published at the next launch. Writes go one at a time, so a stop is
+  never overtaken by a re-publish.
+- **New provider props**: `profileApi: { baseUrl, apptileAppId }` (photo writes, e.g.
+  `https://api.apptile.io/shopify-app-proxy`), `shopperApi: { baseUrl }` (shares, e.g.
+  `https://live-selling.apptile.io/live-streaming`), `avatarCdnUrl` (default `https://cdn.apptile.io`). Without
+  `profileApi` the photo is still read, `canEdit` is false and writes reject `unavailable`; without `shopperApi`
+  sharing is `unavailable` and nothing is sent. Unset, nothing changes for an app.
+- **`getShopperAuthHeaders()`**, for other SDKs (the live SDK's comments token) and code outside React:
+  `X-Shopify-Store-Domain`, `X-Shopify-Storefront-Token`, `X-Shopper-Token` (fresh: a Shopify sign-in's token is
+  refreshed first when about to expire) and `X-Shopper-Token-Kind` (`customer-account` for a Shopify sign-in,
+  `storefront` for email and password), plus `X-Shopify-App-Id` with `profileApi`. Null when signed out or offline;
+  never throws. `connectShopperSession(session, store)` connects a session without React.
+- **`avatarUrlFor(pic, size, cdnUrl?)`**: the CDN URL for a comment's `pic`, null for anything that doesn't match
+  `^[0-9]{1,20}/[0-9]{1,20}/[a-z0-9]{8,16}$`.
+- **`ShopperError`** with `code`: `unauthorized | rate_limited | too_large | not_image | photo_blocked | network |
+  unavailable`, and `empty` (sharing no favourites). `503 shopify_unavailable` is `network`.
+- Every customer profile read (Storefront `CustomerFields`, Customer Account `CustomerProfile`) now also selects
+  `metafield(namespace: "apptile", key: "profile_photo")`; Shopify answers null where the store has no such
+  metafield, so nothing changes for a store without photos.
+- Also exported for code without React: `createShopperProfileStore`, `createWishlistShareStore`,
+  `createProfilePhotoClient`, `createWishlistShareClient`, `readProfilePhoto`, `parseProfilePhoto`, `isShopperPic`,
+  `shopperErrorFor`, `shareableProductIds` and their constants and types. Storage keys:
+  `tile:shopify:shopperProfile:v1:<customerId>`, `tile:shopify:shopperProfile:v1:current`,
+  `tile:shopify:wishlistShare:v1:<customerId>`.
+
 ## 0.27.0 (2026-12-15)
 
 - **Checkout can open on the shopper's delivery choice (ENG-1222).** New `ShopifyProvider` prop

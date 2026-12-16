@@ -1236,6 +1236,148 @@ await tags.refresh({ force: true });
 - While a stored session restores, or signed in before the profile has loaded (offline at launch), nothing is
   `known`: whose tags they are isn't known yet.
 
+### Profile photo and shared favourites (0.28.0)
+
+A signed-in shopper can add a profile photo and share their favourites as a link anyone can open in a
+browser. Guests get neither: show "Sign in to add a photo" and "Sign in to share" when `status` is
+`signedOut`. The photo also shows next to the shopper's comments in live shows (the live SDK reads it from
+here).
+
+**Configure the provider.** Each feature needs its own Apptile service:
+
+```tsx
+<ShopifyProvider
+  config={config}
+  storage={AsyncStorage}
+  auth={auth}
+  // Changing the photo: Apptile's photo service, and the app's Apptile id.
+  profileApi={{ baseUrl: 'https://api.apptile.io/shopify-app-proxy', apptileAppId: APPTILE_APP_ID }}
+  // Sharing favourites: Apptile's live backend.
+  shopperApi={{ baseUrl: 'https://live-selling.apptile.io/live-streaming' }}
+  // avatarCdnUrl="https://cdn.apptile.io"        // where photos are served from (this is the default)
+>
+```
+
+- Without `profileApi`, the photo is still shown (it lives in the shopper's Shopify profile), but
+  `canEdit` is false and `setPhoto` / `removePhoto` reject `unavailable`.
+- Without `shopperApi`, `useWishlistShare().status` is `unavailable` and nothing is sent.
+
+**Edit Profile: the photo.** Pick a square photo (`expo-image-picker`), shrink it, and hand its URI over.
+The service takes JPEG, PNG, WebP or HEIC, up to 5 MB, and makes the 96, 256 and 512 px versions itself.
+
+```tsx
+import * as ImagePicker from 'expo-image-picker';
+import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
+import { useShopperProfile, type ShopperError } from '@tiledev/sdk-shopify';
+
+function ProfilePhoto({ initial }: { initial: string }) {
+  const profile = useShopperProfile();
+  const [error, setError] = useState<string | null>(null);
+
+  async function choose() {
+    const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1] });
+    if (picked.canceled) return;
+    const small = await manipulateAsync(picked.assets[0].uri, [{ resize: { width: 1024 } }], { compress: 0.8, format: SaveFormat.JPEG });
+    try {
+      await profile.setPhoto(small.uri, 'image/jpeg');
+      setError(null);
+    } catch (e) {
+      const code = (e as ShopperError).code;
+      setError(code === 'too_large' ? 'That photo is too big.' : code === 'rate_limited' ? 'Try again in a while.' : 'The photo could not be saved.');
+    }
+  }
+
+  if (profile.status === 'signedOut') return <Text>Sign in to add a photo</Text>;
+  return (
+    <View>
+      {profile.photo ? <Image source={{ uri: profile.avatarUrl(256)! }} style={styles.avatar} /> : <Initial letter={initial} />}
+      {profile.canEdit && <Button title="Change photo" onPress={choose} disabled={profile.status === 'saving'} />}
+      {profile.canEdit && profile.photo && <Button title="Remove photo" onPress={() => profile.removePhoto().catch(() => setError('Could not remove it.'))} />}
+      {profile.status === 'saving' && <ActivityIndicator />}
+      {error && <Text>{error}</Text>}
+    </View>
+  );
+}
+```
+
+`useShopperProfile()` answers `{ status, photo, pic, canEdit, avatarUrl(size), setPhoto(localUri, mimeType?),
+removePhoto(), refresh() }`:
+
+- `status`: `signedOut`, `loading` (restoring, or the first read with nothing cached), `ready` (`photo` may be
+  null: none set), `saving` (an upload or removal), `failed` (the first read failed with nothing cached).
+  `unavailable` only outside a `ShopifyProvider`.
+- `avatarUrl(size)` is the photo at 96, 256 or 512 px (another number gets the next size up), or null. For the
+  account header, show the photo or the shopper's initial.
+- The photo shows at launch from the phone's cache, before any request. It is read again on sign-in and when
+  the app comes back to the foreground, at most every 10 minutes; `refresh()` reads it now (pull to refresh).
+  After `setPhoto` it changes at once. Signing out clears it from the phone.
+- Where it lives: the shopper's Shopify customer metafield `apptile.profile_photo` (JSON). The SDK reads it with
+  every profile, for both kinds of sign-in, as `useCustomer().customer.profilePhoto`. The image files are on
+  Apptile's CDN. A value that isn't a valid photo counts as none.
+
+**Favourites: a Share button.** `shareWishlist()` publishes the favourites (newest first, up to 200) and
+answers the link. From then on the shared page follows the favourites: a change on any screen updates it 10
+seconds after the last change. `stopSharing()` turns the link off.
+
+```tsx
+import { Share } from 'react-native';
+import { useWishlistShare, type ShopperError } from '@tiledev/sdk-shopify';
+
+function ShareFavourites() {
+  const sharing = useWishlistShare();
+  if (sharing.status === 'unavailable') return null;
+  if (sharing.status === 'signedOut') return <Text>Sign in to share</Text>;
+
+  async function share() {
+    try {
+      const { url } = await sharing.shareWishlist();
+      await Share.share({ message: url, url });
+    } catch (e) {
+      if ((e as ShopperError).code === 'empty') alert('Save something first.');
+      else alert('Sharing did not work. Try again.');
+    }
+  }
+
+  return (
+    <View>
+      <Button title="Share" onPress={share} disabled={sharing.status === 'saving'} />
+      {sharing.share && <Button title="Stop sharing" onPress={() => void sharing.stopSharing()} />}
+    </View>
+  );
+}
+```
+
+`useWishlistShare()` answers `{ status, share, shareWishlist(options?), stopSharing() }`. `share` is
+`{ slug, url, updatedAt, itemCount }`, or null when the favourites aren't shared; `itemCount` counts only the
+products the store still sells. The share is loaded on sign-in, so "Stop sharing" shows on any phone the
+shopper signs in on. `shareWishlist({ title })` (60 characters at most) heads the page. With no favourites,
+nothing is published: `shareWishlist()` rejects `empty`, and a shared page keeps its last list. Sharing again
+after "Stop sharing" makes a new link; the old one stays off.
+
+**Errors.** Every call rejects a `ShopperError`; branch on `code`: `unauthorized` (signed out, or the service
+didn't accept the sign-in), `rate_limited` (10 photo writes or 30 share writes an hour), `too_large`,
+`not_image`, `photo_blocked`, `network` (offline, too slow, Shopify unreachable from the service, or the service
+failed; `status` says which),
+`unavailable` (the provider has no `profileApi` / `shopperApi`), `empty` (sharing no favourites).
+
+**For other SDKs and code outside React.**
+
+- `getShopperAuthHeaders()` answers the headers Apptile's services check, for the current session, with a
+  fresh token: `X-Shopify-Store-Domain`, `X-Shopify-Storefront-Token`, `X-Shopper-Token` and
+  `X-Shopper-Token-Kind` (`customer-account` for a Shopify sign-in, `storefront` for email and password), plus
+  `X-Shopify-App-Id` with `profileApi`. Null when signed out or offline; it never throws. It works once a
+  `ShopifyProvider` is mounted; without React, call `connectShopperSession(session, () => ({ storeDomain,
+  storefrontAccessToken, apptileAppId }))` once with your `createCustomerSession`.
+- `avatarUrlFor(pic, size)` builds a photo URL from a comment's `pic` and the provider's `avatarCdnUrl`, and is
+  null for anything that isn't a photo key (`{shopId}/{customerId}/{version}`), so a comment can never point at
+  another server.
+
+**On the phone.** The provider's `storage` keeps `tile:shopify:shopperProfile:v1:<customerId>` (the photo),
+`tile:shopify:shopperProfile:v1:current` (whose photo to show at launch) and
+`tile:shopify:wishlistShare:v1:<customerId>` (the share and the ids last published, so a change made just
+before the app closed is published at the next launch). All of them go on sign-out. Tests:
+`test/shopper-profile.test.mjs` and `test/shopper-provider.test.mjs`.
+
 ### Store credit
 
 `storeCredit` on the provider picks the source per app; `useStoreCredit()` reads it either way:

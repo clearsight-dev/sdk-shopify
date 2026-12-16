@@ -678,6 +678,11 @@ export interface Customer {
   acceptsMarketing: boolean;
   /** `ShopifyConfig.customerMetafields`, keyed `namespace.key` (0.23.0); absent when none are configured. */
   metafields?: Record<string, string>;
+  /**
+   * The shopper's profile photo (0.28.0), from their `apptile.profile_photo` metafield, read with every profile.
+   * Null for none, or a value that isn't a photo. `useShopperProfile()` is the way to show and change it.
+   */
+  profilePhoto?: ShopperPhoto | null;
 }
 
 export interface CustomerAccessToken {
@@ -1728,3 +1733,102 @@ export interface ShopifyIntegration {
     }): Promise<{ redeemed: TileCreditRedeemResult; cart: Cart }>;
   };
 }
+
+// ---------------------------------------------------------------------------
+// Shopper profile photo and wishlist sharing (0.28.0; `shopper.ts`, `shopperProfile.ts`, `wishlistShare.ts`)
+// ---------------------------------------------------------------------------
+
+/** `ShopifyProvider`'s `shopperApi`: Apptile's live backend, which keeps shared wishlists. */
+export interface ShopperApiOptions {
+  /** The live backend's base, with no trailing slash: `https://live-selling.apptile.io/live-streaming`. */
+  baseUrl: string;
+}
+
+/** `ShopifyProvider`'s `profileApi`: Apptile's photo service, which writes the shopper's profile photo. */
+export interface ProfileApiOptions {
+  /** The service's base, with no trailing slash: `https://api.apptile.io/shopify-app-proxy`. */
+  baseUrl: string;
+  /** The app's Apptile id, sent as `X-Shopify-App-Id`: the service finds the store from it. */
+  apptileAppId: string;
+}
+
+/**
+ * Which kind of Shopify token `X-Shopper-Token` holds: `customer-account` for a Shopify sign-in (a Customer
+ * Account API access token), `storefront` for an email and password session (a Storefront `customerAccessToken`).
+ */
+export type ShopperTokenKind = 'customer-account' | 'storefront';
+
+/** The sizes the CDN keeps of each photo, in px (square WebP). */
+export type AvatarSize = 96 | 256 | 512;
+
+/**
+ * A shopper's profile photo: the value of their customer metafield `apptile.profile_photo` (type json). Its files
+ * are immutable: a new upload is a new `pic`.
+ */
+export interface ShopperPhoto {
+  /** `{shopId}/{customerId}/{version}`: the key a live comment carries, never a URL (`avatarUrlFor`). */
+  pic: string;
+  /** The three sizes on the CDN. */
+  urls: { '96': string; '256': string; '512': string };
+  /** ISO time of the upload; `''` when the value had none. */
+  updatedAt: string;
+}
+
+/** The shopper's shared wishlist: one per shopper, at a link that stays the same while they share. */
+export interface WishlistShare {
+  slug: string;
+  /** The public page anyone can open, for the share sheet. */
+  url: string;
+  /** ISO time of the last publish. */
+  updatedAt: string;
+  /** Products on the page: the ones the store still sells, so it can be fewer than were sent. */
+  itemCount: number;
+}
+
+/**
+ * Why a shopper call failed (`ShopperError.code`):
+ * - `unauthorized`: signed out, or the backend didn't accept the shopper's token or the store's.
+ * - `rate_limited`: too many writes (10 photo writes or 30 share writes an hour per shopper).
+ * - `too_large`: the photo is over 5 MB. Downsize it before upload.
+ * - `not_image`: not a JPEG, PNG, WebP or HEIC/HEIF photo, or one that can't be decoded.
+ * - `photo_blocked`: the store's staff removed this shopper's photo; uploads are blocked for 24 h.
+ * - `network`: the service couldn't be reached, took too long, couldn't reach Shopify (`503 shopify_unavailable`),
+ *   or failed (`status` says which).
+ * - `unavailable`: the provider has no `profileApi` (photo writes) or `shopperApi` (shares), or the service
+ *   doesn't have the route.
+ * - `empty`: `shareWishlist()` with no favourites (nothing is sent).
+ */
+export type ShopperErrorCode =
+  | 'unauthorized'
+  | 'rate_limited'
+  | 'too_large'
+  | 'not_image'
+  | 'photo_blocked'
+  | 'network'
+  | 'unavailable'
+  | 'empty';
+
+/** A failed shopper call. Branch on `.code`, not `.message`. */
+export class ShopperError extends Error {
+  public readonly code: ShopperErrorCode;
+  /** The backend's HTTP status, when it answered. */
+  public readonly status?: number;
+  constructor(code: ShopperErrorCode, message: string, status?: number) {
+    super(message);
+    this.name = 'ShopperError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+/**
+ * `useShopperProfile().status` and `useWishlistShare().status`:
+ * - `unavailable`: the hook is outside a `ShopifyProvider`, or (shares only) the provider has no `shopperApi`;
+ *   nothing is sent. A photo is still read without `profileApi`: only its writes need it (`canEdit`).
+ * - `signedOut`: a guest ("Sign in to add a photo", "Sign in to share").
+ * - `loading`: a stored session is being restored, or the first read is on its way with nothing cached.
+ * - `ready`: known. `photo` (or `share`) may still be null: none set.
+ * - `saving`: an upload, a removal, a share or a stop is on its way.
+ * - `failed`: the first read failed and nothing is cached. `refresh()` tries again.
+ */
+export type ShopperFeatureStatus = 'unavailable' | 'signedOut' | 'loading' | 'ready' | 'saving' | 'failed';

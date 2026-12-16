@@ -34,6 +34,18 @@ import { fillMessage, limitExceededMessage, message, setMessageResolver } from "
 import { setStoreWebDomains } from "../storeLinks";
 import { ShopifyError } from "../types";
 import { createCustomerSession, type CustomerSession, type ProfileChanges, type SessionState, type SignupInput } from "../auth/session";
+import {
+  connectShopperSession,
+  createProfilePhotoClient,
+  createWishlistShareClient,
+  isShopperSessionConnected,
+  type ProfilePhotoClient,
+  type WishlistShareClient,
+} from "../shopper";
+import { readProfilePhoto, setAvatarCdnUrl } from "../profilePhoto";
+import { createShopperProfileStore, type ShopperProfileStore } from "../shopperProfile";
+import { createWishlistShareStore, type WishlistShareStore } from "../wishlistShare";
+import { onAppForeground } from "./appForeground";
 import type {
   AlertMessageKey,
   CartAddOutcome,
@@ -55,8 +67,10 @@ import type {
   DeliveryChoice,
   MessageResolver,
   Product,
+  ProfileApiOptions,
   RecentlyViewedOptions,
   ShopifyConfig,
+  ShopperApiOptions,
   SignInAttempt,
   StoreCreditOptions,
   WaitlistEntryInput,
@@ -385,6 +399,14 @@ interface ShopifyContextType {
     reportViewed: (cart: Cart | null) => void;
     reportCheckoutStarted: (cart: Cart | null) => void;
   };
+  /** For `useShopperProfile` and `useWishlistShare` (0.28.0): the provider's two stores, for its life. */
+  shopper: ShopperStores;
+}
+
+/** The provider's shopper stores (0.28.0). */
+interface ShopperStores {
+  profile: ShopperProfileStore;
+  share: WishlistShareStore;
 }
 
 const NO_CART_EXTENSIONS: readonly CartExtension[] = [];
@@ -763,6 +785,21 @@ export interface ShopifyProviderProps {
    * (amore-v2's "Products Loaded Per Page"). Rounded, 1–250; anything else is left out.
    */
   productsPerPage?: number | null;
+  /**
+   * Apptile's live backend, for shared wishlists (0.28.0, `useWishlistShare`):
+   * `{ baseUrl: 'https://live-selling.apptile.io/live-streaming' }`. Unset: sharing is `unavailable` and nothing
+   * is sent. Read at each call.
+   */
+  shopperApi?: ShopperApiOptions;
+  /**
+   * Apptile's photo service, for changing the shopper's profile photo (0.28.0, `useShopperProfile().setPhoto`):
+   * `{ baseUrl: 'https://api.apptile.io/shopify-app-proxy', apptileAppId }`. Unset (or without an app id):
+   * `setPhoto` and `removePhoto` reject `unavailable`; the photo is still read from the customer's metafield.
+   * Also adds `X-Shopify-App-Id` to `getShopperAuthHeaders()`. Read at each call.
+   */
+  profileApi?: ProfileApiOptions;
+  /** Where shopper photos are served from (0.28.0, `avatarUrlFor`). Default `https://cdn.apptile.io`. */
+  avatarCdnUrl?: string;
 }
 
 function defaultStorage(): WishlistStorageAdapter | null {
@@ -801,6 +838,9 @@ export function ShopifyProvider({
   gridColumnsStorageKey = "shopify:grid-columns:v1",
   productsPerPage,
   quickAddStraightToCart = true,
+  shopperApi,
+  profileApi,
+  avatarCdnUrl,
 }: ShopifyProviderProps) {
   const pageSizeSetting =
     typeof productsPerPage === "number" && Number.isFinite(productsPerPage) && productsPerPage >= 1
@@ -918,6 +958,90 @@ export function ShopifyProvider({
     void session.restore();
     return unsubscribe;
   }, [session]);
+
+  // ── Shopper photo and shared wishlist (0.28.0) ──────────────────────────────
+  // The configs are read through refs at each call, so a Live Layer publish applies at once. A service counts
+  // as configured with a base URL (and, for the photo service, the app id it needs).
+  const shopperApiRef = useRef(shopperApi);
+  shopperApiRef.current = shopperApi;
+  const profileApiRef = useRef(profileApi);
+  profileApiRef.current = profileApi;
+  const shareBaseUrl = shopperApi?.baseUrl?.trim() || null;
+  const profileBaseUrl = profileApi?.baseUrl?.trim() && profileApi.apptileAppId?.trim() ? profileApi.baseUrl.trim() : null;
+  const shareClientRef = useRef<{ baseUrl: string; client: WishlistShareClient } | null>(null);
+  const profileClientRef = useRef<{ baseUrl: string; client: ProfilePhotoClient } | null>(null);
+  const shopperRef = useRef<ShopperStores | null>(null);
+  if (!shopperRef.current) {
+    const shareClient = (): WishlistShareClient | null => {
+      const base = shopperApiRef.current?.baseUrl?.trim();
+      if (!base) return null;
+      if (shareClientRef.current?.baseUrl !== base) shareClientRef.current = { baseUrl: base, client: createWishlistShareClient({ baseUrl: base }) };
+      return shareClientRef.current.client;
+    };
+    const profileClient = (): ProfilePhotoClient | null => {
+      const base = profileApiRef.current?.baseUrl?.trim();
+      if (!base || !profileApiRef.current?.apptileAppId?.trim()) return null;
+      if (profileClientRef.current?.baseUrl !== base) profileClientRef.current = { baseUrl: base, client: createProfilePhotoClient({ baseUrl: base }) };
+      return profileClientRef.current.client;
+    };
+    shopperRef.current = {
+      profile: createShopperProfileStore({
+        read: () => readProfilePhoto(session),
+        writer: profileClient,
+        storage: () => storageRef.current,
+        onError: (photoError) => console.warn("[sdk-shopify] the profile photo did not load", photoError),
+      }),
+      share: createWishlistShareStore({
+        client: shareClient,
+        storage: () => storageRef.current,
+        onError: (shareError) => console.warn("[sdk-shopify] the shared wishlist did not update", shareError),
+      }),
+    };
+    // Before any child renders, so a configured feature never shows `unavailable` for a frame.
+    shopperRef.current.profile.setCanEdit(!!profileBaseUrl);
+    shopperRef.current.share.setAvailable(!!shareBaseUrl);
+  }
+  const shopper = shopperRef.current;
+  useEffect(() => { shopper.profile.setCanEdit(!!profileBaseUrl); }, [shopper, profileBaseUrl]);
+  useEffect(() => { shopper.share.setAvailable(!!shareBaseUrl); }, [shopper, shareBaseUrl]);
+
+  // `getShopperAuthHeaders()` reads this provider's session. Connected during the first render too, so a child's
+  // first effect (the live SDK's comments token) already has it; disconnected when the provider unmounts.
+  const shopperStore = useCallback(() => ({
+    storeDomain: configRef.current.storeDomain,
+    storefrontAccessToken: configRef.current.storefrontAccessToken,
+    apptileAppId: profileApiRef.current?.apptileAppId?.trim() || null,
+  }), []);
+  if (!isShopperSessionConnected(session)) connectShopperSession(session, shopperStore);
+  useEffect(() => connectShopperSession(session, shopperStore), [session, shopperStore]);
+
+  // The CDN photos are built from, during render so the first frame's URLs use it.
+  const appliedAvatarCdn = useRef<{ url: string | undefined } | null>(null);
+  if (!appliedAvatarCdn.current || appliedAvatarCdn.current.url !== avatarCdnUrl) {
+    setAvatarCdnUrl(avatarCdnUrl);
+    appliedAvatarCdn.current = { url: avatarCdnUrl };
+  }
+
+  // Each session change: sign-in (whose profile brings the photo), the profile read again, sign-out.
+  const shopperCustomerId = sessionState.customer?.id ?? null;
+  const shopperProfilePhoto = sessionState.customer?.profilePhoto;
+  useEffect(() => {
+    const view = {
+      signedIn: sessionState.kind !== null,
+      restoring: sessionState.restoring,
+      customerId: shopperCustomerId,
+      photo: shopperProfilePhoto,
+    };
+    shopper.profile.setSession(view);
+    shopper.share.setSession(view);
+  }, [shopper, sessionState.kind, sessionState.restoring, shopperCustomerId, shopperProfilePhoto]);
+
+  // Back in the foreground: the photo read again if it is 10 minutes old, a missed re-publish tried again.
+  useEffect(() => onAppForeground(() => {
+    shopper.profile.foreground();
+    shopper.share.foreground();
+  }), [shopper]);
+  useEffect(() => () => shopper.share.dispose(), [shopper]);
 
   /**
    * Alert copy and cart rules, re-applied whenever the host passes new ones so a
@@ -1933,6 +2057,10 @@ export function ShopifyProvider({
   const wlRefresh = useCallback(async ()                    => { await shopify.wishlist.refresh({ keepDeleted: wishlistKeepDeleted }); },  [wishlistKeepDeleted]);
   const wlHas     = useCallback((id: string)                => shopify.wishlist.has(id),               []);
   const wlIds     = useMemo(() => wlItems.map((item) => item.productId), [wlItems]);
+  // What a shared wishlist publishes (0.28.0): the favourites in their order, less the products the store no
+  // longer has. Every change goes to the share store, which re-publishes a live share 10 s after the last.
+  const shareIds  = useMemo(() => wlItems.filter((item) => item.product !== null).map((item) => item.productId), [wlItems]);
+  useEffect(() => { shopper.share.favouritesChanged(shareIds); }, [shopper, shareIds]);
 
   // The waitlist module owns storage and fetching, as the wishlist's does.
   const wtAdd     = useCallback(async (entry: WaitlistEntryInput) => { await shopify.waitlist.add(entry); emit("waitlist:add"); }, [emit]);
@@ -2122,6 +2250,7 @@ export function ShopifyProvider({
     },
     storeCredit: storeCreditOptions,
     cartPage,
+    shopper,
   }), [
     ready, error, events, emit, storage, gridColumnsStorageKey, pageSizeSetting,
     // A new policy changes `cart.maxLineItems`, so the memo must see it.
@@ -2131,7 +2260,7 @@ export function ShopifyProvider({
     wtItems, wtIds, wtHas, wtAdd, wtRemove, wtRefresh,
     sessionState, session, authMethod, auth?.signInSurface, profileUpdate, storeCreditOptions,
     checkoutStarted, checkoutOrderPlaced, checkoutPaymentFailed, checkoutPrepare,
-    cartPage, quickAddStraightToCart, attribution?.enabled,
+    cartPage, quickAddStraightToCart, attribution?.enabled, shopper,
   ]);
 
   return <ShopifyContext.Provider value={value}>{children}</ShopifyContext.Provider>;
@@ -2141,6 +2270,11 @@ export function useShopify(): ShopifyContextType {
   const ctx = useContext(ShopifyContext);
   if (!ctx) throw new Error("useShopify must be used within a ShopifyProvider");
   return ctx;
+}
+
+/** The provider's shopper stores; null outside a provider (`useShopperProfile` answers `unavailable` there). */
+export function useShopperStores(): ShopperStores | null {
+  return useContext(ShopifyContext)?.shopper ?? null;
 }
 
 export function useCart(): CartState {

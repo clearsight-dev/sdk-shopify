@@ -8,6 +8,7 @@ import {
   type ExtraMetafields,
 } from './metafields';
 import { RATING_METAFIELDS_SELECTION } from './ratings';
+import { PROFILE_PHOTO_SELECTION } from './profilePhoto';
 
 export const MONEY_FRAGMENT = /* GraphQL */ `
   fragment MoneyFields on MoneyV2 {
@@ -245,6 +246,7 @@ export const CUSTOMER_FRAGMENT = /* GraphQL */ `
     phone
     acceptsMarketing
     defaultAddress { ...AddressFields }
+    ${PROFILE_PHOTO_SELECTION}
   }
 `;
 

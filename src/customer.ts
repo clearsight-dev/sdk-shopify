@@ -1,5 +1,6 @@
 import { request, assertNoUserErrors } from './client';
 import { getCustomerMetafields, normalizeMetafields } from './metafields';
+import { withProfilePhoto } from './profilePhoto';
 import {
   CUSTOMER_ACCESS_TOKEN_CREATE_MUTATION,
   CUSTOMER_ACCESS_TOKEN_DELETE_MUTATION,
@@ -75,10 +76,15 @@ function normalizeOrder(o: any): Order {
   };
 }
 
-/** A Storefront customer with its configured metafields (0.23.0) as a `namespace.key` record. */
+/**
+ * A Storefront customer with its configured metafields (0.23.0) as a `namespace.key` record, and its profile
+ * photo (0.28.0, `apptile.profile_photo`) as `profilePhoto`.
+ */
 function withMetafields<C extends Customer | null | undefined>(raw: C): C {
-  if (!raw || !getCustomerMetafields().length) return raw;
-  return { ...raw, metafields: normalizeMetafields((raw as { metafields?: unknown }).metafields) };
+  if (!raw) return raw;
+  const withPhoto = withProfilePhoto(raw);
+  if (!getCustomerMetafields().length) return withPhoto;
+  return { ...withPhoto, metafields: normalizeMetafields((raw as { metafields?: unknown }).metafields) };
 }
 
 export const customer: ShopifyCustomerAPI = {
