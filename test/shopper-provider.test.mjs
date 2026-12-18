@@ -21,7 +21,7 @@ global.FormData = FakeFormData;
 const SHOP_ID = '68843864220';
 const photoValue = (customer, version) => ({
   pic: `${SHOP_ID}/${customer}/${version}`,
-  urls: { 96: `https://avatars.apptile.io/shopper-avatars/${SHOP_ID}/${customer}/${version}/96.webp`, 256: 'u256', 512: 'u512' },
+  urls: { 96: `https://bcdn.apptile.io/${SHOP_ID}/profileImages/${customer}/${version}/96.webp`, 256: 'u256', 512: 'u512' },
   updatedAt: '2026-12-16T10:00:00Z',
 });
 const money = { amount: '10.00', currencyCode: 'USD' };
@@ -130,7 +130,7 @@ await t.check('a password sign-in brings the photo from the Storefront profileâ€
   assert.ok(sentProfileQueries.at(-1).includes('apptileProfilePhoto: metafield(namespace: "apptile", key: "profile_photo") { value }'));
   assert.equal(profile.status, 'ready');
   assert.equal(profile.pic, `${SHOP_ID}/9/pwpwpwpw`);
-  assert.equal(profile.avatarUrl(96), `https://avatars.apptile.io/shopper-avatars/${SHOP_ID}/9/pwpwpwpw/96.webp`);
+  assert.equal(profile.avatarUrl(96), `https://bcdn.apptile.io/${SHOP_ID}/profileImages/9/pwpwpwpw/96.webp`);
   assert.deepEqual(api.customer.customer.profilePhoto, storefrontPhoto);
   assert.equal('apptileProfilePhoto' in api.customer.customer, false, 'the alias is not left on the customer');
 });
@@ -169,7 +169,7 @@ await t.check('the headers gain X-Shopify-App-Id; the share is read (GET) and th
   assert.equal(gets[0].url, 'https://live-selling.apptile.io/live-streaming/shopper/wishlist-share');
   assert.equal(sharing.status, 'ready');
   assert.equal(sharing.share, null);
-  assert.equal(profile.avatarUrl(256), `https://img.example.com/shopper-avatars/${SHOP_ID}/9/pwpwpwpw/256.webp`);
+  assert.equal(profile.avatarUrl(256), `https://img.example.com/${SHOP_ID}/profileImages/9/pwpwpwpw/256.webp`);
 });
 await t.check('setPhoto: PUT to the photo service as RN FormData, with the headers and no Content-Type; the photo at once', async () => {
   assert.equal(profile.canEdit, true);

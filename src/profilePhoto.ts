@@ -55,7 +55,8 @@ export function avatarUrlFor(pic: string | null | undefined, size: AvatarSize | 
   if (typeof size !== 'number' || !Number.isFinite(size) || size <= 0) return null;
   const kept = AVATAR_SIZES.find((s) => s >= size) ?? AVATAR_SIZES[AVATAR_SIZES.length - 1];
   const base = (cdnUrl === undefined ? null : cdnBase(cdnUrl)) ?? avatarCdnUrl();
-  return `${base}/shopper-avatars/${pic}/${kept}.webp`;
+  // `{shopId}/profileImages/{customerId}/{version}`: a store's customer files, by type.
+  return `${base}/${pic.replace('/', '/profileImages/')}/${kept}.webp`;
 }
 
 // ── The metafield ───────────────────────────────────────────────────────────

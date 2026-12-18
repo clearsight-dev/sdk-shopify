@@ -34,7 +34,7 @@ const t = harness('shopper profile photo and shared wishlists (core)');
 
 const photo = (version, customer = '7') => ({
   pic: `68843864220/${customer}/${version}`,
-  urls: { 96: `https://avatars.apptile.io/shopper-avatars/68843864220/${customer}/${version}/96.webp`, 256: 'u256', 512: 'u512' },
+  urls: { 96: `https://bcdn.apptile.io/68843864220/profileImages/${customer}/${version}/96.webp`, 256: 'u256', 512: 'u512' },
   updatedAt: '2026-12-16T10:00:00Z',
 });
 const P1 = photo('aaaaaaaa');
@@ -53,11 +53,11 @@ const headerNames = (headers) => Object.keys(headers).map((h) => h.toLowerCase()
 // ── avatarUrlFor ────────────────────────────────────────────────────────────
 t.section('avatarUrlFor');
 await t.check('a photo key gives the CDN URL for each kept size', () => {
-  assert.equal(avatarUrlFor('68843864220/7/abcdefgh', 96), 'https://avatars.apptile.io/shopper-avatars/68843864220/7/abcdefgh/96.webp');
-  assert.equal(avatarUrlFor('1/2/abcdefgh', 256), 'https://avatars.apptile.io/shopper-avatars/1/2/abcdefgh/256.webp');
-  assert.equal(avatarUrlFor('1/2/abcdefgh', 512), 'https://avatars.apptile.io/shopper-avatars/1/2/abcdefgh/512.webp');
-  assert.equal(avatarUrlFor('1/2/abcdefgh'), 'https://avatars.apptile.io/shopper-avatars/1/2/abcdefgh/96.webp', 'default 96');
-  assert.equal(DEFAULT_AVATAR_CDN_URL, 'https://avatars.apptile.io');
+  assert.equal(avatarUrlFor('68843864220/7/abcdefgh', 96), 'https://bcdn.apptile.io/68843864220/profileImages/7/abcdefgh/96.webp');
+  assert.equal(avatarUrlFor('1/2/abcdefgh', 256), 'https://bcdn.apptile.io/1/profileImages/2/abcdefgh/256.webp');
+  assert.equal(avatarUrlFor('1/2/abcdefgh', 512), 'https://bcdn.apptile.io/1/profileImages/2/abcdefgh/512.webp');
+  assert.equal(avatarUrlFor('1/2/abcdefgh'), 'https://bcdn.apptile.io/1/profileImages/2/abcdefgh/96.webp', 'default 96');
+  assert.equal(DEFAULT_AVATAR_CDN_URL, 'https://bcdn.apptile.io');
 });
 await t.check('another size gets the next kept size up, 512 at most; a bad size is null', () => {
   assert.match(avatarUrlFor('1/2/abcdefgh', 28), /\/96\.webp$/);
@@ -77,8 +77,8 @@ await t.check('anything that is not a photo key is null: never a URL from bad in
   assert.equal(isShopperPic(`${'1'.repeat(20)}/${'2'.repeat(20)}/${'z'.repeat(16)}`), true, 'the longest valid key');
 });
 await t.check('a CDN passed in is used without its trailing slash; one that is not http(s) falls back', () => {
-  assert.equal(avatarUrlFor('1/2/abcdefgh', 96, 'https://img.example.com/'), 'https://img.example.com/shopper-avatars/1/2/abcdefgh/96.webp');
-  assert.equal(avatarUrlFor('1/2/abcdefgh', 96, 'javascript:alert(1)'), 'https://avatars.apptile.io/shopper-avatars/1/2/abcdefgh/96.webp');
+  assert.equal(avatarUrlFor('1/2/abcdefgh', 96, 'https://img.example.com/'), 'https://img.example.com/1/profileImages/2/abcdefgh/96.webp');
+  assert.equal(avatarUrlFor('1/2/abcdefgh', 96, 'javascript:alert(1)'), 'https://bcdn.apptile.io/1/profileImages/2/abcdefgh/96.webp');
 });
 
 // ── The metafield ──────────────────────────────────────────────────────────

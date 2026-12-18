@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.28.2 (2026-12-18)
+
+- **Shopper photos are stored by store, then by kind**: `{avatarCdnUrl}/{shopId}/profileImages/{customerId}/{version}/{size}.webp`
+  (it was `{avatarCdnUrl}/shopper-avatars/{shopId}/{customerId}/{version}/{size}.webp`), so each store's
+  customer files sit together, one folder per kind. The photo key (`pic`, `{shopId}/{customerId}/{version}`)
+  is unchanged. No photo was stored under the old layout.
+
 ## 0.28.1 (2026-12-18)
 
 - **Shopper photos come from `https://bcdn.apptile.io`**, Apptile's Bunny CDN, by default
