@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.28.1 (2026-12-18)
+
+- **Shopper photos come from `https://bcdn.apptile.io`**, Apptile's Bunny CDN, by default
+  (`DEFAULT_AVATAR_CDN_URL`, the provider's `avatarCdnUrl`). 0.28.0's default, `https://avatars.apptile.io`,
+  was never set up. An app that sets `avatarCdnUrl` itself is unaffected.
+
 ## 0.28.0 (2026-12-18)
 
 - **Shopper profile photo: `useShopperProfile()`** → `{ status, photo, pic, canEdit, avatarUrl(size),
