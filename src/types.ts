@@ -1483,6 +1483,21 @@ export interface WishlistItem {
   product?: Product | null;
 }
 
+/** A favourite as synced to the shopper's account (0.29.0): enough to find the product again. */
+export interface WishlistSyncedItem {
+  productId: string;
+  handle: string | null;
+  /** ms epoch. */
+  addedAt: number;
+}
+
+/** A favourite taken away, kept 90 days so a synced list doesn't bring it back (0.29.0). */
+export interface WishlistRemoval {
+  productId: string;
+  /** ms epoch. */
+  at: number;
+}
+
 export interface WishlistInitOptions {
   /** Defaults to `window.localStorage` on web, no-op elsewhere. */
   storage?: WishlistStorageAdapter;
@@ -1609,6 +1624,13 @@ export interface ShopifyWishlistAPI {
   needsFirstRead(): boolean;
   /** Returns an unsubscribe function. */
   onChange(listener: WishlistChangeListener): () => void;
+  /** 0.29.0: every favourite and every removal kept, as a synced list is built from them. */
+  syncState(): { items: WishlistSyncedItem[]; removed: WishlistRemoval[] };
+  /**
+   * 0.29.0: takes a synced list as this device's. Products already here keep what is stored of them; new ones
+   * are read from the store. Resolves whether the favourites changed.
+   */
+  applySynced(items: WishlistSyncedItem[], removed: WishlistRemoval[]): Promise<boolean>;
 }
 
 // Recently viewed (kept on the device, 0.17.0)
@@ -1738,19 +1760,23 @@ export interface ShopifyIntegration {
 // Shopper profile photo and wishlist sharing (0.28.0; `shopper.ts`, `shopperProfile.ts`, `wishlistShare.ts`)
 // ---------------------------------------------------------------------------
 
-/** `ShopifyProvider`'s `shopperApi`: Apptile's live backend, which keeps shared wishlists. */
+/** @deprecated 0.29.0: shares moved to `profileApi`; `shopperApi` is ignored. */
 export interface ShopperApiOptions {
   /** The live backend's base, with no trailing slash: `https://live-selling.apptile.io/live-streaming`. */
   baseUrl: string;
 }
 
-/** `ShopifyProvider`'s `profileApi`: Apptile's photo service, which writes the shopper's profile photo. */
+/**
+ * `ShopifyProvider`'s `profileApi`: Apptile's shopper service, which keeps the shopper's profile photo, their
+ * synced favourites and their shared wishlist (0.29.0) on their Shopify customer.
+ */
 export interface ProfileApiOptions {
-  /** The service's base, with no trailing slash: `https://shopper-photo-638743550702.us-east1.run.app`. */
+  /** The service's base, with no trailing slash: `https://shopper-actions-638743550702.us-east1.run.app`. */
   baseUrl: string;
   /**
-   * The app's Apptile id, sent as `X-Shopify-App-Id`. Optional: the service uses it only to set a store up for
-   * photos the first time (with the store's admin token); without it such a store answers "photos aren't available".
+   * The app's Apptile id, sent as `X-Shopify-App-Id`. The service finds the store's credentials by it, to set a
+   * store up the first time (its customer fields, its Wishlist page) and to read a share's products. Without it a
+   * store not set up answers "unavailable", and sharing always does.
    */
   apptileAppId?: string;
 }
@@ -1789,17 +1815,56 @@ export interface WishlistShare {
 }
 
 /**
+ * Someone's shared wishlist as the link shows it (0.29.0, `useSharedWishlist`): who shared it and a card for each
+ * product as the store showed it when they shared, newest favourite first. Swap in live products as they load.
+ */
+export interface SharedWishlist {
+  code: string;
+  /** The sharer's first name; null when they have none ("A shared wishlist"). */
+  name: string | null;
+  /** The sharer's photo at three sizes, or null. */
+  photo: { '96': string; '256': string; '512': string } | null;
+  items: SharedWishlistProduct[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SharedWishlistProduct {
+  /** Product GID. */
+  id: string;
+  handle: string;
+  title: string;
+  image: string | null;
+  /** The lowest price. */
+  price: Money;
+  compareAtPrice: Money | null;
+  available: boolean;
+  /** Only for a product with options to choose from; at most 8. */
+  variants: SharedWishlistVariant[];
+}
+
+export interface SharedWishlistVariant {
+  /** Variant GID. */
+  id: string;
+  title: string;
+  /** Null when it is the product's own picture. */
+  image: string | null;
+  price: Money;
+  available: boolean;
+}
+
+/**
  * Why a shopper call failed (`ShopperError.code`):
  * - `unauthorized`: signed out, or the backend didn't accept the shopper's token or the store's.
- * - `rate_limited`: too many writes (10 photo writes or 30 share writes an hour per shopper).
+ * - `rate_limited`: too many writes (an hour, per shopper: 10 photos, 300 favourites saves, 30 shares).
  * - `too_large`: the photo is over 5 MB. Downsize it before upload.
  * - `not_image`: not a JPEG, PNG, WebP or HEIC/HEIF photo, or one that can't be decoded.
  * - `photo_blocked`: the store's staff removed this shopper's photo; uploads are blocked for 24 h.
  * - `network`: the service couldn't be reached, took too long, couldn't reach Shopify (`503 shopify_unavailable`),
  *   or failed (`status` says which).
- * - `unavailable`: the provider has no `profileApi` (photo writes) or `shopperApi` (shares), or the service
- *   doesn't have the route.
- * - `empty`: `shareWishlist()` with no favourites (nothing is sent).
+ * - `unavailable`: the provider has no `profileApi`, the service doesn't have the route, or the store can't take
+ *   it (its customer fields or Wishlist page couldn't be set up).
+ * - `empty`: `shareWishlist()` with no favourites (nothing is sent), or none the store still sells.
  */
 export type ShopperErrorCode =
   | 'unauthorized'
@@ -1826,8 +1891,9 @@ export class ShopperError extends Error {
 
 /**
  * `useShopperProfile().status` and `useWishlistShare().status`:
- * - `unavailable`: the hook is outside a `ShopifyProvider`, or (shares only) the provider has no `shopperApi`;
- *   nothing is sent. A photo is still read without `profileApi`: only its writes need it (`canEdit`).
+ * - `unavailable`: the hook is outside a `ShopifyProvider`, or (shares only) the provider has no `profileApi` or the
+ *   shopper signed in with a password; nothing is sent. A photo is still read without `profileApi`: only its
+ *   writes need it (`canEdit`).
  * - `signedOut`: a guest ("Sign in to add a photo", "Sign in to share").
  * - `loading`: a stored session is being restored, or the first read is on its way with nothing cached.
  * - `ready`: known. `photo` (or `share`) may still be null: none set.

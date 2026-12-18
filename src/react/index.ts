@@ -65,7 +65,7 @@ export {
   type UseWaitlistPageOptions,
 } from "./useWaitlistPage";
 export { useFavoritesPage, type FavoritesPage, type UseFavoritesPageOptions } from "./useFavoritesPage";
-export { useShopperProfile, useWishlistShare, type ShopperProfile, type WishlistSharing } from "./useShopperProfile";
+export { useShopperProfile, useWishlistShare, useSharedWishlist, type ShopperProfile, type WishlistSharing, type SharedWishlistView } from "./useShopperProfile";
 // The two the live SDK feature-detects, here too for `/react` consumers (0.28.0).
 export { getShopperAuthHeaders } from "../shopper";
 export { avatarUrlFor } from "../profilePhoto";

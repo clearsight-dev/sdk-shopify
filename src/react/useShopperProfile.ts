@@ -17,12 +17,13 @@
  * Outside a `ShopifyProvider` both answer `unavailable` instead of throwing, so another SDK can call them in
  * any tree.
  */
-import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { fetchSharedProducts, fetchSharedWishlist, isWishlistShareCode } from '../sharedWishlist';
 import { avatarUrlFor, isShopperPic } from '../profilePhoto';
 import { featureStatus, type ShopperProfileState } from '../shopperProfile';
 import { wishlistShareStatus, type WishlistShareState } from '../wishlistShare';
 import { ShopperError } from '../types';
-import type { AvatarSize, ShopperFeatureStatus, ShopperPhoto, WishlistShare } from '../types';
+import type { AvatarSize, Product, SharedWishlist, ShopperFeatureStatus, ShopperPhoto, WishlistShare } from '../types';
 import { useShopperStores } from './ShopifyProvider';
 
 /** What `useShopperProfile()` answers. */
@@ -57,17 +58,18 @@ export interface ShopperProfile {
 /** What `useWishlistShare()` answers. */
 export interface WishlistSharing {
   /**
-   * `unavailable` without `shopperApi`, `signedOut` for a guest, `loading` until it's known whether a share
-   * exists, `ready` (`share` null: not shared), `saving` while a share or stop is on its way, `failed` when that
-   * couldn't be read.
+   * `unavailable` without `profileApi` (or for a password sign-in), `signedOut` for a guest, `loading` until it's
+   * known whether a share exists, `ready` (`share` null: not shared), `saving` while a share or stop is on its way,
+   * `failed` when that couldn't be read.
    */
   status: ShopperFeatureStatus;
   /** The shared list (its `url`), or null when the favourites aren't shared. */
   share: WishlistShare | null;
   /**
-   * Publishes the favourites (newest first, up to 200) and answers the link; it follows the favourites from
-   * then on. After a stop, it shares again at a new link. `title` (60 characters at most) heads the page. Rejects
-   * `ShopperError` (`empty` with no favourites, `unavailable`, `unauthorized`, `rate_limited`, `network`).
+   * Publishes the favourites (the newest 100 the store still sells, as product cards, headed with the shopper's
+   * first name and photo) and answers the link on the store's own site; it follows the favourites from then on.
+   * After a stop, it shares again at a new link. `title` is ignored from 0.29.0. Rejects `ShopperError` (`empty`
+   * with no favourites, `unavailable`, `unauthorized`, `rate_limited`, `network`).
    */
   shareWishlist: (options?: { title?: string }) => Promise<{ url: string }>;
   /** Stops sharing: the link stops working. Rejects `ShopperError`. */
@@ -126,3 +128,78 @@ export function useWishlistShare(): WishlistSharing {
     stopSharing,
   }), [state, shareWishlist, stopSharing]);
 }
+
+/** What `useSharedWishlist(code)` answers (0.29.0). */
+export interface SharedWishlistView {
+  /**
+   * `loading` until the snapshot is read, `ready`, `notFound` (the shopper stopped sharing, or a wrong code),
+   * `failed` (couldn't be read: `reload()`), `unavailable` (no `profileApi` or shop id, or outside a provider).
+   */
+  status: 'loading' | 'ready' | 'notFound' | 'failed' | 'unavailable';
+  /** The snapshot: draw its cards at once. */
+  wishlist: SharedWishlist | null;
+  /**
+   * The products read live from the store, by product GID, once they come: use them over the snapshot's cards.
+   * `null`: the store no longer sells it (hide the card). Absent: not read yet, or the read failed.
+   */
+  products: Record<string, Product | null>;
+  reload(): void;
+}
+
+/**
+ * Someone's shared wishlist, from the code in its link (`wishlistShareCodeFrom(url)`): the snapshot at once, then
+ * the products live. No sign-in needed.
+ *
+ * ```tsx
+ * const code = wishlistShareCodeFrom(url);
+ * const shared = useSharedWishlist(code);
+ * shared.wishlist?.items
+ *   .filter((card) => shared.products[card.id] !== null)
+ *   .map((card) => <ProductCard key={card.id} card={card} live={shared.products[card.id]} />);
+ * ```
+ */
+export function useSharedWishlist(code: string | null | undefined): SharedWishlistView {
+  const stores = useShopperStores();
+  const source = stores?.sharedSource() ?? null;
+  const baseUrl = source?.baseUrl ?? null;
+  const shopId = source?.shopId ?? null;
+  const [attempt, setAttempt] = useState(0);
+  const [view, setView] = useState<Omit<SharedWishlistView, 'reload'>>({ status: 'loading', wishlist: null, products: {} });
+  const current = useRef(0);
+
+  useEffect(() => {
+    const mine = ++current.current;
+    if (!baseUrl || !shopId) {
+      setView({ status: 'unavailable', wishlist: null, products: {} });
+      return;
+    }
+    if (!isWishlistShareCode(code)) {
+      setView({ status: 'notFound', wishlist: null, products: {} });
+      return;
+    }
+    setView((previous) => ({ status: 'loading', wishlist: previous.wishlist?.code === code ? previous.wishlist : null, products: {} }));
+    fetchSharedWishlist(code, { baseUrl, shopId }).then(
+      (wishlist) => {
+        if (mine !== current.current) return;
+        if (!wishlist) {
+          setView({ status: 'notFound', wishlist: null, products: {} });
+          return;
+        }
+        setView({ status: 'ready', wishlist, products: {} });
+        fetchSharedProducts(wishlist.items.map((item) => item.id)).then(
+          (products) => {
+            if (mine === current.current) setView((previous) => ({ ...previous, products }));
+          },
+          () => undefined, // The snapshot's cards stay.
+        );
+      },
+      () => {
+        if (mine === current.current) setView((previous) => ({ ...previous, status: previous.wishlist ? 'ready' : 'failed' }));
+      },
+    );
+  }, [baseUrl, shopId, code, attempt]);
+
+  const reload = useCallback(() => setAttempt((n) => n + 1), []);
+  return useMemo(() => ({ ...view, reload }), [view, reload]);
+}
+

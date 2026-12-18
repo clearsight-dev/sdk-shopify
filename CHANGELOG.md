@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.29.0 (unreleased)
+
+- **Everything goes to Apptile's shopper service** (`profileApi`, now `shopper-actions` on Cloud Run): photos as
+  before, plus favourites and shares. `shopperApi` is ignored; the live backend's share routes are no longer used.
+- **Favourites sync to the shopper's account.** Signed in with Shopify, the favourites go to the service on
+  sign-in and 2 s after each change; it merges them with the list on the customer (metafield `apptile.wishlist`,
+  product by product, the latest add or removal wins) and the merged list becomes the phone's. Coming back to the
+  foreground syncs again after 5 minutes. Signed out, favourites stay on the device as before.
+- **Removals are kept** (`{storageKey}:removed`, 90 days, 300 at most) so a favourite removed on one phone doesn't
+  come back from another. `clear()` and a product the store no longer has count as removals. New:
+  `wishlist.syncState()` and `wishlist.applySynced()`.
+- **Shares are snapshots on the store's own site.** `shareWishlist()` sends the phone's list and answers
+  `https://{store}/pages/wishlist?wishlistshare={code}`. The service keeps product cards for the newest 100
+  favourites the store still sells (title, picture, price and compare-at price, each option's name, picture and
+  price), headed with the shopper's first name and photo, and makes the store's Wishlist page the first time.
+  The share still follows the favourites (10 s after the last change) and keeps its link until stopped.
+  `title` is ignored.
+- **Reading a shared wishlist**: `wishlistShareCodeFrom(url)`, `fetchSharedWishlist(code, { baseUrl, shopId })`,
+  `fetchSharedProducts(ids)`, and the hook `useSharedWishlist(code)` (the snapshot at once, then live products).
+- **Sharing needs a Shopify sign-in** (as photo writes do): `unavailable` for an email and password session.
+- `wishlist_not_enabled` and `sharing_not_enabled` from the service are reported as `unavailable`; a share with
+  nothing the store still sells as `empty`.
+
 ## 0.28.4 (2026-12-18)
 
 - **Photo uploads work on Expo SDK 58.** Expo replaces the app's `fetch` with `expo/fetch`, which rejects React

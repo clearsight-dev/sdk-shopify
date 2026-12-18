@@ -6,17 +6,27 @@
  * - **Headers** (`getShopperAuthHeaders`): the store's myshopify domain, the app's public Storefront token, the
  *   shopper's own Shopify token and which kind it is, plus the shop's numeric id when the provider has
  *   `auth.customerAccount`. Each service reads the ones it needs and verifies the token with Shopify itself.
- * - **Photo writes** go to the photo service (`profileApi`, `shopper-photo` on Cloud Run), which re-encodes the
- *   upload, puts the files on the CDN and writes the customer metafield with the shopper's own Customer Account
- *   API token. The first time a store's shopper uploads, it also creates the store's customer-writable field
- *   definition, with the store's credentials found by `X-Shopify-App-Id` (0.28.4). Reading the photo needs no
- *   call here: it comes with the customer (`profilePhoto.ts`).
- * - **Wishlist shares** go to the live backend (`shopperApi`).
+ * - Everything goes to Apptile's shopper service (`profileApi`, `shopper-actions` on Cloud Run), which works with
+ *   the shopper's own Customer Account API token. The first time a store's shopper saves a field, it also creates
+ *   the store's customer-writable field definition, with the store's credentials found by `X-Shopify-App-Id`.
+ * - **Photo writes**: it re-encodes the upload, puts the files on the CDN and writes the customer metafield.
+ *   Reading the photo needs no call here: it comes with the customer (`profilePhoto.ts`).
+ * - **Favourites** (0.29.0): this phone's list goes up and the merged one comes back (`wishlistSync.ts`).
+ * - **Shares** (0.29.0): a snapshot of the favourites behind a link on the store's own site
+ *   (`https://{store}/pages/wishlist?wishlistshare={code}`), read back by anyone with `fetchSharedWishlist`.
  */
 import { getConfig, isConfigured } from './client';
 import { toShopperPhoto } from './profilePhoto';
 import { ShopperError } from './types';
-import type { AuthMethod, ShopperErrorCode, ShopperPhoto, ShopperTokenKind, WishlistShare } from './types';
+import type {
+  AuthMethod,
+  ShopperErrorCode,
+  ShopperPhoto,
+  ShopperTokenKind,
+  WishlistRemoval,
+  WishlistShare,
+  WishlistSyncedItem,
+} from './types';
 
 const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -157,7 +167,7 @@ async function renewSessionToken(): Promise<boolean> {
 // ── Errors ──────────────────────────────────────────────────────────────────
 
 /** What a call was for: a 400 or 403 means something different for a photo upload. */
-export type ShopperCallKind = 'profile' | 'photo' | 'share';
+export type ShopperCallKind = 'profile' | 'photo' | 'share' | 'wishlist';
 
 /** The services' `error` codes, and a few spellings of each, to the SDK's. */
 const BODY_CODES: Record<string, ShopperErrorCode> = {
@@ -166,6 +176,9 @@ const BODY_CODES: Record<string, ShopperErrorCode> = {
   photo_blocked: 'photo_blocked',
   // The store hasn't had the photo field's one-time setup (shopper-photo README): photos aren't offered there.
   photos_not_enabled: 'unavailable',
+  // The same for the favourites field, and a store whose Wishlist page can't be made (0.29.0).
+  wishlist_not_enabled: 'unavailable',
+  sharing_not_enabled: 'unavailable',
   rate_limited: 'rate_limited',
   too_many_requests: 'rate_limited',
   too_large: 'too_large',
@@ -189,6 +202,8 @@ export function shopperErrorFor(status: number, body: unknown, kind: ShopperCall
   const raw = body && typeof body === 'object' ? (body as { error?: unknown; message?: unknown }) : null;
   const bodyCode = typeof raw?.error === 'string' ? raw.error.trim().toLowerCase() : '';
   const detail = typeof raw?.message === 'string' ? raw.message : bodyCode || `HTTP ${status}`;
+  // A share of a list with nothing the store still sells.
+  if (bodyCode === 'bad_request' && kind === 'share') return new ShopperError('empty', `Shopper share call refused: ${detail}`, status);
   const known = BODY_CODES[bodyCode];
   if (known) return new ShopperError(known, `Shopper ${kind} call refused: ${detail}`, status);
   let code: ShopperErrorCode;
@@ -202,16 +217,50 @@ export function shopperErrorFor(status: number, body: unknown, kind: ShopperCall
   return new ShopperError(code, `Shopper ${kind} call failed: ${detail}`, status);
 }
 
-/** `{ slug, url, updatedAt, itemCount }`, or null when it isn't one. */
+/** The service's `{ code, url, updatedAt, itemCount }` (or 0.28's `slug`), or null when it isn't one. */
 export function toWishlistShare(raw: unknown): WishlistShare | null {
-  const s = raw as Partial<WishlistShare> | null;
-  if (!s || typeof s !== 'object' || typeof s.url !== 'string' || !s.url || typeof s.slug !== 'string') return null;
+  const s = raw as (Partial<WishlistShare> & { code?: unknown }) | null;
+  const slug = typeof s?.code === 'string' ? s.code : s?.slug;
+  if (!s || typeof s !== 'object' || typeof s.url !== 'string' || !s.url || typeof slug !== 'string' || !slug) return null;
   return {
-    slug: s.slug,
+    slug,
     url: s.url,
     updatedAt: typeof s.updatedAt === 'string' ? s.updatedAt : '',
     itemCount: typeof s.itemCount === 'number' && Number.isFinite(s.itemCount) ? s.itemCount : 0,
   };
+}
+
+const PRODUCT_GID = 'gid://shopify/Product/';
+const asProductGid = (id: unknown) => {
+  const text = typeof id === 'number' ? String(id) : typeof id === 'string' ? id : '';
+  return /^\d+$/.test(text) ? PRODUCT_GID + text : text.startsWith(PRODUCT_GID) ? text : '';
+};
+
+/** A synced list as the service sends it (`{ items: [{ id, handle, addedAt }], removed: [{ id, at }] }`). */
+export function toSyncedWishlist(raw: unknown): { items: WishlistSyncedItem[]; removed: WishlistRemoval[] } | null {
+  const w = raw as { items?: unknown; removed?: unknown } | null;
+  if (!w || typeof w !== 'object' || !Array.isArray(w.items)) return null;
+  const items: WishlistSyncedItem[] = [];
+  for (const item of w.items as any[]) {
+    const productId = asProductGid(item?.id);
+    if (productId && typeof item?.addedAt === 'number') {
+      items.push({ productId, handle: typeof item.handle === 'string' ? item.handle : null, addedAt: item.addedAt });
+    }
+  }
+  const removed: WishlistRemoval[] = [];
+  for (const removal of Array.isArray(w.removed) ? (w.removed as any[]) : []) {
+    const productId = asProductGid(removal?.id);
+    if (productId && typeof removal?.at === 'number') removed.push({ productId, at: removal.at });
+  }
+  return { items, removed };
+}
+
+/** The body a favourites save or a share sends: this phone's whole list and its removals. */
+export function syncBody(list: { items: WishlistSyncedItem[]; removed: WishlistRemoval[] }): string {
+  return JSON.stringify({
+    items: list.items.map((item) => ({ id: item.productId, handle: item.handle, addedAt: item.addedAt })),
+    removed: list.removed.map((removal) => ({ id: removal.productId, at: removal.at })),
+  });
 }
 
 // ── Photo upload body ───────────────────────────────────────────────────────
@@ -472,33 +521,57 @@ export function createProfilePhotoClient(options: ShopperClientOptions): Profile
   };
 }
 
-// ── Wishlist shares (`shopperApi`) ──────────────────────────────────────────
+// ── Favourites and shares (`profileApi`, 0.29.0) ────────────────────────────
 
-/** The live backend's share routes, for the signed-in shopper. Every method throws `ShopperError`. */
+type SyncList = { items: WishlistSyncedItem[]; removed: WishlistRemoval[] };
+
+/** The service's favourites routes, for the signed-in shopper. Every method throws `ShopperError`. */
+export interface WishlistSyncClient {
+  /** `PUT /shopper-profile/wishlist`: this phone's list in, the merged one (and the share) back. */
+  putWishlist(list: SyncList): Promise<{ list: SyncList; share: WishlistShare | null }>;
+}
+
+/** The service's share routes, for the signed-in shopper. Every method throws `ShopperError`. */
 export interface WishlistShareClient {
-  /** `GET /shopper/wishlist-share`; null when there is none (404). */
+  /** `GET /shopper-profile/wishlist`: the share, or null when there is none. */
   getShare(): Promise<WishlistShare | null>;
-  /** `PUT /shopper/wishlist-share`: creates the share, or replaces its items (the link stays). */
-  putShare(productIds: string[], title?: string): Promise<WishlistShare>;
-  /** `DELETE /shopper/wishlist-share`. One already gone (404) counts as stopped. */
+  /**
+   * `POST /shopper-profile/wishlist/share` with this phone's list (merged in first): a snapshot of the favourites
+   * the store still sells. Sharing again updates it and keeps the link.
+   */
+  putShare(list: SyncList): Promise<{ share: WishlistShare; list: SyncList | null }>;
+  /** `DELETE /shopper-profile/wishlist/share`: the link stops working. */
   deleteShare(): Promise<void>;
 }
 
-/** A client for `shopperApi.baseUrl` (e.g. `https://live-selling.apptile.io/live-streaming`). */
-export function createWishlistShareClient(options: ShopperClientOptions): WishlistShareClient {
+/** Both, for `profileApi.baseUrl` (e.g. `https://shopper-actions-638743550702.us-east1.run.app`). */
+export function createWishlistClients(options: ShopperClientOptions): { sync: WishlistSyncClient; share: WishlistShareClient } {
   const call = requester(options);
   return {
-    async getShare() {
-      return toWishlistShare(await call('GET', '/shopper/wishlist-share', 'share', { missingIsNull: true }));
+    sync: {
+      async putWishlist(list) {
+        const body = syncBody(list);
+        const answer = (await call('PUT', '/shopper-profile/wishlist', 'wishlist', { body: async () => body })) as Record<string, unknown> | null;
+        const merged = toSyncedWishlist(answer?.wishlist);
+        if (!merged) throw new ShopperError('network', 'The favourites save answered without a list');
+        return { list: merged, share: toWishlistShare(answer?.share) };
+      },
     },
-    async putShare(productIds, title) {
-      const body = JSON.stringify(title ? { productIds, title } : { productIds });
-      const share = toWishlistShare(await call('PUT', '/shopper/wishlist-share', 'share', { body: async () => body }));
-      if (!share) throw new ShopperError('network', 'The share answered without a link');
-      return share;
-    },
-    async deleteShare() {
-      await call('DELETE', '/shopper/wishlist-share', 'share', { missingIsNull: true });
+    share: {
+      async getShare() {
+        const answer = (await call('GET', '/shopper-profile/wishlist', 'share')) as Record<string, unknown> | null;
+        return toWishlistShare(answer?.share);
+      },
+      async putShare(list) {
+        const body = syncBody(list);
+        const answer = (await call('POST', '/shopper-profile/wishlist/share', 'share', { body: async () => body })) as Record<string, unknown> | null;
+        const share = toWishlistShare(answer?.share);
+        if (!share) throw new ShopperError('network', 'The share answered without a link');
+        return { share, list: toSyncedWishlist(answer?.wishlist) };
+      },
+      async deleteShare() {
+        await call('DELETE', '/shopper-profile/wishlist/share', 'share', { missingIsNull: true });
+      },
     },
   };
 }
