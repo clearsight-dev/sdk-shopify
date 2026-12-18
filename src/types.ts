@@ -1839,6 +1839,8 @@ export interface SharedWishlistProduct {
   price: Money;
   compareAtPrice: Money | null;
   available: boolean;
+  /** Whether the store's website sells it; false for a product only the app sells (the app still shows it). */
+  onWeb?: boolean;
   /** Only for a product with options to choose from; at most 8. */
   variants: SharedWishlistVariant[];
 }

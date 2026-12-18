@@ -73,6 +73,7 @@ function productOf(raw: any): SharedWishlistProduct | null {
     price,
     compareAtPrice: moneyOf(raw.compareAtPrice),
     available: raw.available === true,
+    onWeb: raw.onWeb !== false,
     variants: (Array.isArray(raw.variants) ? raw.variants : []).map(variantOf).filter((v: SharedWishlistVariant | null): v is SharedWishlistVariant => !!v),
   };
 }
