@@ -1250,8 +1250,8 @@ here).
   config={config}
   storage={AsyncStorage}
   auth={auth}
-  // Changing the photo: Apptile's photo service, and the app's Apptile id.
-  profileApi={{ baseUrl: 'https://shopper-photo-638743550702.us-east1.run.app', apptileAppId: APPTILE_APP_ID }}
+  // Changing the photo: Apptile's photo service. It saves with the shopper's own token.
+  profileApi={{ baseUrl: 'https://shopper-photo-638743550702.us-east1.run.app' }}
   // Sharing favourites: Apptile's live backend.
   shopperApi={{ baseUrl: 'https://live-selling.apptile.io/live-streaming' }}
   // avatarCdnUrl="https://bcdn.apptile.io"        // where photos are served from (this is the default)
@@ -1260,6 +1260,11 @@ here).
 
 - Without `profileApi`, the photo is still shown (it lives in the shopper's Shopify profile), but
   `canEdit` is false and `setPhoto` / `removePhoto` reject `unavailable`.
+- The photo service saves the photo with the shopper's own Customer Account API token (0.28.3), so nothing is
+  set up per store and no store credentials are involved. It needs `auth.customerAccount` (the shop's id is
+  sent with each upload) and a Shopify sign-in: `canEdit` is false for an email and password session, and that
+  session's Storefront profile shows no photo. The store's Headless customer-account client must allow writing
+  customers.
 - Without `shopperApi`, `useWishlistShare().status` is `unavailable` and nothing is sent.
 
 **Edit Profile: the photo.** Pick a square photo (`expo-image-picker`), shrink it, and hand its URI over.
@@ -1365,9 +1370,9 @@ failed; `status` says which),
 - `getShopperAuthHeaders()` answers the headers Apptile's services check, for the current session, with a
   fresh token: `X-Shopify-Store-Domain`, `X-Shopify-Storefront-Token`, `X-Shopper-Token` and
   `X-Shopper-Token-Kind` (`customer-account` for a Shopify sign-in, `storefront` for email and password), plus
-  `X-Shopify-App-Id` with `profileApi`. Null when signed out or offline; it never throws. It works once a
-  `ShopifyProvider` is mounted; without React, call `connectShopperSession(session, () => ({ storeDomain,
-  storefrontAccessToken, apptileAppId }))` once with your `createCustomerSession`.
+  `X-Shopify-Shop-Id` with `auth.customerAccount`. Null when signed out or offline; it never throws. It works once
+  a `ShopifyProvider` is mounted; without React, call `connectShopperSession(session, () => ({ storeDomain,
+  storefrontAccessToken, shopId }))` once with your `createCustomerSession`.
 - `avatarUrlFor(pic, size)` builds a photo URL from a comment's `pic` and the provider's `avatarCdnUrl`, and is
   null for anything that isn't a photo key (`{shopId}/{customerId}/{version}`), so a comment can never point at
   another server.

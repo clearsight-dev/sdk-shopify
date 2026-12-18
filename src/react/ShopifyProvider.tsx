@@ -793,9 +793,10 @@ export interface ShopifyProviderProps {
   shopperApi?: ShopperApiOptions;
   /**
    * Apptile's photo service, for changing the shopper's profile photo (0.28.0, `useShopperProfile().setPhoto`):
-   * `{ baseUrl: 'https://shopper-photo-638743550702.us-east1.run.app', apptileAppId }`. Unset (or without an app id):
-   * `setPhoto` and `removePhoto` reject `unavailable`; the photo is still read from the customer's metafield.
-   * Also adds `X-Shopify-App-Id` to `getShopperAuthHeaders()`. Read at each call.
+   * `{ baseUrl: 'https://shopper-photo-638743550702.us-east1.run.app' }`. It saves with the shopper's own Customer
+   * Account API token (0.28.3), so it needs `auth.customerAccount` and a Shopify sign-in: `canEdit` is
+   * false for an email and password session. Unset: `setPhoto` and `removePhoto` reject `unavailable`; the photo
+   * is still read from the customer's metafield. Read at each call.
    */
   profileApi?: ProfileApiOptions;
   /** Where shopper photos are served from (0.28.0, `avatarUrlFor`). Default `https://bcdn.apptile.io`. */
@@ -967,7 +968,10 @@ export function ShopifyProvider({
   const profileApiRef = useRef(profileApi);
   profileApiRef.current = profileApi;
   const shareBaseUrl = shopperApi?.baseUrl?.trim() || null;
-  const profileBaseUrl = profileApi?.baseUrl?.trim() && profileApi.apptileAppId?.trim() ? profileApi.baseUrl.trim() : null;
+  // Photo writes need the shop's id (the config's customerAccount) and a Shopify sign-in's token.
+  const profileShopId = auth?.customerAccount?.shopId?.trim() || null;
+  const profileBaseUrl = profileApi?.baseUrl?.trim() && profileShopId ? profileApi.baseUrl.trim() : null;
+  const profileEditable = !!profileBaseUrl && sessionState.kind !== 'password';
   const shareClientRef = useRef<{ baseUrl: string; client: WishlistShareClient } | null>(null);
   const profileClientRef = useRef<{ baseUrl: string; client: ProfilePhotoClient } | null>(null);
   const shopperRef = useRef<ShopperStores | null>(null);
@@ -980,7 +984,7 @@ export function ShopifyProvider({
     };
     const profileClient = (): ProfilePhotoClient | null => {
       const base = profileApiRef.current?.baseUrl?.trim();
-      if (!base || !profileApiRef.current?.apptileAppId?.trim()) return null;
+      if (!base || !authRef.current?.customerAccount?.shopId?.trim()) return null;
       if (profileClientRef.current?.baseUrl !== base) profileClientRef.current = { baseUrl: base, client: createProfilePhotoClient({ baseUrl: base }) };
       return profileClientRef.current.client;
     };
@@ -998,11 +1002,11 @@ export function ShopifyProvider({
       }),
     };
     // Before any child renders, so a configured feature never shows `unavailable` for a frame.
-    shopperRef.current.profile.setCanEdit(!!profileBaseUrl);
+    shopperRef.current.profile.setCanEdit(profileEditable);
     shopperRef.current.share.setAvailable(!!shareBaseUrl);
   }
   const shopper = shopperRef.current;
-  useEffect(() => { shopper.profile.setCanEdit(!!profileBaseUrl); }, [shopper, profileBaseUrl]);
+  useEffect(() => { shopper.profile.setCanEdit(profileEditable); }, [shopper, profileEditable]);
   useEffect(() => { shopper.share.setAvailable(!!shareBaseUrl); }, [shopper, shareBaseUrl]);
 
   // `getShopperAuthHeaders()` reads this provider's session. Connected during the first render too, so a child's
@@ -1010,7 +1014,7 @@ export function ShopifyProvider({
   const shopperStore = useCallback(() => ({
     storeDomain: configRef.current.storeDomain,
     storefrontAccessToken: configRef.current.storefrontAccessToken,
-    apptileAppId: profileApiRef.current?.apptileAppId?.trim() || null,
+    shopId: authRef.current?.customerAccount?.shopId?.trim() || null,
   }), []);
   if (!isShopperSessionConnected(session)) connectShopperSession(session, shopperStore);
   useEffect(() => connectShopperSession(session, shopperStore), [session, shopperStore]);

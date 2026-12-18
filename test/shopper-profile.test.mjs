@@ -135,11 +135,15 @@ await t.check('signed out: null, and no token is asked for', async () => {
   assert.equal(s.gets, 0);
   off();
 });
-await t.check('with profileApi’s app id: X-Shopify-App-Id as well', async () => {
-  const off = connectShopperSession(fakeSession('password'), () => ({ ...STORE, apptileAppId: ' app-123 ' }));
+await t.check('with the shop’s id: X-Shopify-Shop-Id as well; one that isn’t numeric is left out', async () => {
+  let off = connectShopperSession(fakeSession('password'), () => ({ ...STORE, shopId: ' 7770001 ' }));
   const headers = await getShopperAuthHeaders();
-  assert.equal(headers['X-Shopify-App-Id'], 'app-123');
+  assert.equal(headers['X-Shopify-Shop-Id'], '7770001');
   assert.equal(Object.keys(headers).length, 5);
+  off();
+  off = connectShopperSession(fakeSession('password'), () => ({ ...STORE, shopId: '../7770001', apptileAppId: 'app-123' }));
+  const without = await getShopperAuthHeaders();
+  assert.equal(Object.keys(without).length, 4, 'no shop id, and the old app id is not sent');
   off();
 });
 await t.check('a token that cannot be refreshed (offline) is null, never a throw; signed out meanwhile is null', async () => {
@@ -223,7 +227,7 @@ await t.check('the services’ codes and statuses map to the typed errors', () =
 
 // ── The photo service client ────────────────────────────────────────────────
 t.section('profileApi client');
-let offSession = connectShopperSession(fakeSession('shopify', ['at_1']), () => ({ ...STORE, apptileAppId: 'app-123' }));
+let offSession = connectShopperSession(fakeSession('shopify', ['at_1']), () => ({ ...STORE, shopId: '7770001' }));
 const photoClient = createProfilePhotoClient({ baseUrl: 'https://api.apptile.io/shopify-app-proxy/' });
 let photoAnswer = () => response(200, { photo: P1 });
 route = (url, init) => (url.includes('/shopper-profile/photo') ? photoAnswer(url, init) : response(404, {}));
@@ -239,7 +243,7 @@ await t.check('upload: PUT /shopper-profile/photo, one RN FormData part { uri, n
   assert.ok(call.body instanceof FakeFormData);
   assert.deepEqual(call.body.parts, [{ name: 'photo', value: { uri: 'file:///var/mobile/picked.jpg', name: 'photo.jpg', type: 'image/jpeg' } }]);
   assert.ok(!headerNames(call.headers).includes('content-type'), 'fetch writes the multipart boundary itself');
-  assert.equal(call.headers['X-Shopify-App-Id'], 'app-123');
+  assert.equal(call.headers['X-Shopify-Shop-Id'], '7770001');
   assert.equal(call.headers['X-Shopper-Token'], 'at_1');
   assert.equal(call.headers['X-Shopper-Token-Kind'], 'customer-account');
   assert.equal(call.headers['X-Shopify-Store-Domain'], 'skandi-apparel.myshopify.com');
@@ -299,7 +303,7 @@ let clock = 1_800_000_000_000;
 const now = () => clock;
 let readAnswer = async () => ({ customerId: 'gid://shopify/Customer/7', photo: P2 });
 let reads = 0;
-offSession = connectShopperSession(fakeSession('password', ['tok_pw']), () => ({ ...STORE, apptileAppId: 'app-123' }));
+offSession = connectShopperSession(fakeSession('password', ['tok_pw']), () => ({ ...STORE, shopId: '7770001' }));
 let writer = createProfilePhotoClient({ baseUrl: 'https://api.apptile.io/shopify-app-proxy' });
 const profileStorage = memoryStorage({
   [SHOPPER_PROFILE_CURRENT_KEY]: '99',

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.28.3 (2026-12-18)
+
+- **The photo service saves with the shopper's own token.** It now checks the shopper and writes
+  `apptile.profile_photo` through the Customer Account API with their token, so no store needs setting up and
+  no store credentials are used. The metafield has no definition.
+- **`getShopperAuthHeaders()` sends `X-Shopify-Shop-Id`** (from `auth.customerAccount.shopId`) and no longer
+  sends `X-Shopify-App-Id`. `profileApi.apptileAppId` is optional and ignored.
+- **`useShopperProfile().canEdit` needs a Shopify sign-in**: it is false for an email and password session
+  (App Store review only), whose token the photo service can't use, and false without `auth.customerAccount`.
+
 ## 0.28.2 (2026-12-18)
 
 - **Shopper photos are stored by store, then by kind**: `{avatarCdnUrl}/{shopId}/profileImages/{customerId}/{version}/{size}.webp`

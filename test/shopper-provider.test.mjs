@@ -134,12 +134,13 @@ await t.check('a password sign-in brings the photo from the Storefront profile�
   assert.deepEqual(api.customer.customer.profilePhoto, storefrontPhoto);
   assert.equal('apptileProfilePhoto' in api.customer.customer, false, 'the alias is not left on the customer');
 });
-await t.check('getShopperAuthHeaders: the four headers, kind storefront, no app id', async () => {
+await t.check('getShopperAuthHeaders: the headers, kind storefront, with the shop’s id from auth.customerAccount', async () => {
   assert.deepEqual(await getShopperAuthHeaders(), {
     'X-Shopify-Store-Domain': 'skandi-apparel.myshopify.com',
     'X-Shopify-Storefront-Token': 'sf_public',
     'X-Shopper-Token': 'tok_pw',
     'X-Shopper-Token-Kind': 'storefront',
+    'X-Shopify-Shop-Id': SHOP_ID,
   });
 });
 await t.check('photo writes and sharing reject unavailable, and nothing has reached Apptile', async () => {
@@ -158,12 +159,11 @@ await t.check('the photo is cached for this customer in the provider’s storage
 t.section('with shopperApi, profileApi and avatarCdnUrl');
 const services = {
   shopperApi: { baseUrl: 'https://live-selling.apptile.io/live-streaming' },
-  profileApi: { baseUrl: 'https://api.apptile.io/shopify-app-proxy', apptileAppId: 'app-123' },
+  profileApi: { baseUrl: 'https://api.apptile.io/shopify-app-proxy' },
   avatarCdnUrl: 'https://img.example.com/',
 };
 await render(services);
-await t.check('the headers gain X-Shopify-App-Id; the share is read (GET) and there is none', async () => {
-  assert.equal((await getShopperAuthHeaders())['X-Shopify-App-Id'], 'app-123');
+await t.check('the share is read (GET) and there is none', async () => {
   const gets = apptileCalls().filter((c) => c.method === 'GET');
   assert.equal(gets.length, 1);
   assert.equal(gets[0].url, 'https://live-selling.apptile.io/live-streaming/shopper/wishlist-share');
@@ -171,19 +171,9 @@ await t.check('the headers gain X-Shopify-App-Id; the share is read (GET) and th
   assert.equal(sharing.share, null);
   assert.equal(profile.avatarUrl(256), `https://img.example.com/${SHOP_ID}/profileImages/9/pwpwpwpw/256.webp`);
 });
-await t.check('setPhoto: PUT to the photo service as RN FormData, with the headers and no Content-Type; the photo at once', async () => {
-  assert.equal(profile.canEdit, true);
-  let answer;
-  await runAct(async () => { answer = await profile.setPhoto('file:///var/mobile/IMG_0001.HEIC', 'image/heic'); });
-  const put = apptileCalls().filter((c) => c.method === 'PUT').at(-1);
-  assert.equal(put.url, 'https://api.apptile.io/shopify-app-proxy/shopper-profile/photo');
-  assert.deepEqual(put.body.parts, [{ name: 'photo', value: { uri: 'file:///var/mobile/IMG_0001.HEIC', name: 'photo.heic', type: 'image/heic' } }]);
-  assert.ok(!Object.keys(put.headers).some((h) => h.toLowerCase() === 'content-type'));
-  assert.equal(put.headers['X-Shopify-App-Id'], 'app-123');
-  assert.equal(put.headers['X-Shopper-Token-Kind'], 'storefront');
-  assert.deepEqual(answer, uploaded);
-  assert.equal(profile.pic, uploaded.pic);
-  assert.equal(profile.status, 'ready');
+await t.check('a password session can’t change the photo (the service writes with a Customer Account token): canEdit false', () => {
+  assert.equal(profile.canEdit, false);
+  assert.equal(apptileCalls().filter((c) => c.url.includes('shopper-profile')).length, 0);
 });
 await t.check('shareWishlist publishes the wishlist’s product ids newest first, and answers the link', async () => {
   await runAct(async () => {
@@ -203,13 +193,6 @@ await t.check('stopSharing: DELETE, and the share is gone', async () => {
   assert.equal(apptileCalls().filter((c) => c.method === 'DELETE' && c.url.includes('wishlist-share')).length, 1);
   assert.equal(sharing.share, null);
 });
-await t.check('removePhoto: DELETE to the photo service, and no photo', async () => {
-  await runAct(async () => { await profile.removePhoto(); });
-  assert.equal(apptileCalls().filter((c) => c.method === 'DELETE' && c.url.includes('shopper-profile')).length, 1);
-  assert.equal(profile.photo, null);
-  assert.equal(profile.avatarUrl(96), null);
-});
-
 t.section('sign-out, and a Shopify sign-in');
 await runAct(async () => { await api.customer.logout(); });
 await settle();
@@ -229,7 +212,28 @@ await t.check('a Shopify sign-in: the photo from the Customer Account profile, a
   const headers = await getShopperAuthHeaders();
   assert.equal(headers['X-Shopper-Token'], 'at_1');
   assert.equal(headers['X-Shopper-Token-Kind'], 'customer-account');
-  assert.equal(headers['X-Shopify-App-Id'], 'app-123');
+  assert.equal(headers['X-Shopify-Shop-Id'], SHOP_ID);
+});
+uploaded = photoValue('7', 'upupupup');
+await t.check('setPhoto: PUT to the photo service as RN FormData, with the shop id, the Customer Account token and no Content-Type; the photo at once', async () => {
+  assert.equal(profile.canEdit, true);
+  let answer;
+  await runAct(async () => { answer = await profile.setPhoto('file:///var/mobile/IMG_0001.HEIC', 'image/heic'); });
+  const put = apptileCalls().filter((c) => c.method === 'PUT' && c.url.includes('shopper-profile')).at(-1);
+  assert.equal(put.url, 'https://api.apptile.io/shopify-app-proxy/shopper-profile/photo');
+  assert.deepEqual(put.body.parts, [{ name: 'photo', value: { uri: 'file:///var/mobile/IMG_0001.HEIC', name: 'photo.heic', type: 'image/heic' } }]);
+  assert.ok(!Object.keys(put.headers).some((h) => h.toLowerCase() === 'content-type'));
+  assert.equal(put.headers['X-Shopify-Shop-Id'], SHOP_ID);
+  assert.equal(put.headers['X-Shopper-Token-Kind'], 'customer-account');
+  assert.deepEqual(answer, uploaded);
+  assert.equal(profile.pic, uploaded.pic);
+  assert.equal(profile.status, 'ready');
+});
+await t.check('removePhoto: DELETE to the photo service, and no photo', async () => {
+  await runAct(async () => { await profile.removePhoto(); });
+  assert.equal(apptileCalls().filter((c) => c.method === 'DELETE' && c.url.includes('shopper-profile')).length, 1);
+  assert.equal(profile.photo, null);
+  assert.equal(profile.avatarUrl(96), null);
 });
 
 t.section('outside a provider');

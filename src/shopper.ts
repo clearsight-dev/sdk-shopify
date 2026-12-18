@@ -4,11 +4,12 @@
  * here, and `useShopperProfile` / `useWishlistShare` are the React side.
  *
  * - **Headers** (`getShopperAuthHeaders`): the store's myshopify domain, the app's public Storefront token, the
- *   shopper's own Shopify token and which kind it is, plus the Apptile app id when `profileApi` is set. Each
- *   service reads the ones it needs and verifies the token with Shopify itself.
+ *   shopper's own Shopify token and which kind it is, plus the shop's numeric id when the provider has
+ *   `auth.customerAccount`. Each service reads the ones it needs and verifies the token with Shopify itself.
  * - **Photo writes** go to the photo service (`profileApi`, `shopper-photo` on Cloud Run), which re-encodes the
- *   upload, puts the files on the CDN and writes the customer metafield. Reading the photo needs no call here:
- *   it comes with the customer (`profilePhoto.ts`).
+ *   upload, puts the files on the CDN and writes the customer metafield with the shopper's own Customer Account
+ *   API token (0.28.3: no store credentials). Reading the photo needs no call here: it comes with the customer
+ *   (`profilePhoto.ts`).
  * - **Wishlist shares** go to the live backend (`shopperApi`).
  */
 import { getConfig, isConfigured } from './client';
@@ -30,12 +31,15 @@ export interface ShopperSessionLike {
 }
 
 /**
- * Where the store's domain and Storefront token come from (`ShopifyConfig`), and the Apptile app id when the app
- * has a `profileApi`.
+ * Where the store's domain and Storefront token come from (`ShopifyConfig`), and the shop's numeric id 
+ * (`auth.customerAccount.shopId`), which the photo service needs.
  */
 export type ShopperStoreConfig = () => {
   storeDomain: string;
   storefrontAccessToken: string;
+  /** The number in `shopify.com/<shopId>/account`; sent as `X-Shopify-Shop-Id`. */
+  shopId?: string | null;
+  /** @deprecated 0.28.3: no service needs it any more; ignored. */
   apptileAppId?: string | null;
 } | null;
 
@@ -75,21 +79,23 @@ function bareDomain(domain: string): string {
   return domain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
 }
 
-/** The headers, from parts already in hand. `X-Shopify-App-Id` only with an `apptileAppId`. */
+/** The headers, from parts already in hand. `X-Shopify-Shop-Id` only with a numeric `shopId`. */
 export function shopperHeaders(parts: {
   storeDomain: string;
   storefrontAccessToken: string;
   token: string;
   kind: ShopperTokenKind;
+  shopId?: string | null;
+  /** @deprecated 0.28.3: ignored. */
   apptileAppId?: string | null;
 }): Record<string, string> {
-  const appId = typeof parts.apptileAppId === 'string' ? parts.apptileAppId.trim() : '';
+  const shopId = typeof parts.shopId === 'string' ? parts.shopId.trim() : '';
   return {
     'X-Shopify-Store-Domain': bareDomain(parts.storeDomain),
     'X-Shopify-Storefront-Token': parts.storefrontAccessToken,
     'X-Shopper-Token': parts.token,
     'X-Shopper-Token-Kind': parts.kind,
-    ...(appId ? { 'X-Shopify-App-Id': appId } : {}),
+    ...(/^\d{1,20}$/.test(shopId) ? { 'X-Shopify-Shop-Id': shopId } : {}),
   };
 }
 
@@ -113,14 +119,14 @@ async function headersForSession(): Promise<Record<string, string> | null> {
   }
   // Signed out, or signed in again another way, while the token was fetched.
   if (!token || connection !== current || current.session.getState().kind !== kind) return null;
-  return shopperHeaders({ ...store, token, kind: shopperTokenKind(kind) });
+  return shopperHeaders({ storeDomain: store.storeDomain, storefrontAccessToken: store.storefrontAccessToken, shopId: store.shopId, token, kind: shopperTokenKind(kind) });
 }
 
 /**
  * The headers every shopper call sends, for the current session: `X-Shopify-Store-Domain`,
  * `X-Shopify-Storefront-Token`, `X-Shopper-Token` (refreshed first when it is about to expire) and
  * `X-Shopper-Token-Kind` (`customer-account` for a Shopify sign-in, `storefront` for email and password), plus
- * `X-Shopify-App-Id` when the provider has a `profileApi`. Null when signed out, before a `ShopifyProvider`
+ * `X-Shopify-Shop-Id` when the provider has `auth.customerAccount`. Null when signed out, before a `ShopifyProvider`
  * mounts, or when the token can't be refreshed (offline). Never throws. For another SDK's own calls to Apptile
  * (the live SDK's comments token).
  */
@@ -370,7 +376,7 @@ export interface ProfilePhotoClient {
   uploadPhoto(localUri: string, mimeType?: string): Promise<ShopperPhoto>;
   /** `DELETE /shopper-profile/photo`: the metafield and the files go. */
   removePhoto(): Promise<void>;
-  /** `GET /shopper-profile`, read with the Admin API: the fallback when the metafield can't be read. */
+  /** `GET /shopper-profile`: the photo as the service reads it with the shopper's own token. */
   getProfile(): Promise<{ shopId: string; customerId: string; photo: ShopperPhoto | null }>;
 }
 
