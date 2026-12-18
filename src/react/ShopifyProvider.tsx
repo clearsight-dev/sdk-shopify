@@ -793,8 +793,8 @@ export interface ShopifyProviderProps {
   shopperApi?: ShopperApiOptions;
   /**
    * Apptile's photo service, for changing the shopper's profile photo (0.28.0, `useShopperProfile().setPhoto`):
-   * `{ baseUrl: 'https://shopper-photo-638743550702.us-east1.run.app' }`. It saves with the shopper's own Customer
-   * Account API token (0.28.3), so it needs `auth.customerAccount` and a Shopify sign-in: `canEdit` is
+   * `{ baseUrl: 'https://shopper-photo-638743550702.us-east1.run.app', apptileAppId }`. It saves with the shopper's
+   * own Customer Account API token, so it needs `auth.customerAccount` and a Shopify sign-in: `canEdit` is
    * false for an email and password session. Unset: `setPhoto` and `removePhoto` reject `unavailable`; the photo
    * is still read from the customer's metafield. Read at each call.
    */
@@ -1015,6 +1015,7 @@ export function ShopifyProvider({
     storeDomain: configRef.current.storeDomain,
     storefrontAccessToken: configRef.current.storefrontAccessToken,
     shopId: authRef.current?.customerAccount?.shopId?.trim() || null,
+    apptileAppId: profileApiRef.current?.apptileAppId?.trim() || null,
   }), []);
   if (!isShopperSessionConnected(session)) connectShopperSession(session, shopperStore);
   useEffect(() => connectShopperSession(session, shopperStore), [session, shopperStore]);

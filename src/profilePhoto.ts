@@ -1,8 +1,8 @@
 /**
  * The shopper's profile photo as Shopify holds it (0.28.0): the customer metafield `apptile.profile_photo`
- * (type json, `{ pic, urls: { "96", "256", "512" }, updatedAt }`). It has no definition: the photo service
- * writes it with the shopper's own Customer Account API token (0.28.3), which Shopify allows for a customer's own
- * metafields without one. Read inside the SDK's own customer query (`Customer.profilePhoto`), so showing the
+ * (type json, `{ pic, urls: { "96", "256", "512" }, updatedAt }`). The photo service writes it with the shopper's
+ * own Customer Account API token, which Shopify allows only under a definition giving customer accounts write
+ * access; the service creates that definition the first time a store's shopper uploads (0.28.4). Read inside the SDK's own customer query (`Customer.profilePhoto`), so showing the
  * photo needs no Apptile call. Only a Shopify sign-in (Customer Account API) can read it; for an email and
  * password session (App Store review only) the Storefront API shows no photo.
  *

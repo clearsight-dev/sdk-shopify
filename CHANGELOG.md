@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.28.4 (2026-12-18)
+
+- **Photo uploads work on Expo SDK 58.** Expo replaces the app's `fetch` with `expo/fetch`, which rejects React
+  Native's `{ uri, name, type }` file parts ("Unsupported FormDataPart implementation"), so no upload left the
+  phone. Uploads now go through `XMLHttpRequest`, which Expo leaves alone and which streams the file part.
+- **`getShopperAuthHeaders()` sends `X-Shopify-App-Id` again** when `profileApi.apptileAppId` is set. The photo
+  service uses it only the first time a store's shopper uploads: Shopify refuses a shopper's write until the
+  store has a customer-writable `apptile.profile_photo` definition, and the service creates it with the store's
+  credentials. Apps should set `profileApi.apptileAppId`.
+- **A store that can't take photos** (`photos_not_enabled` from the service) is reported as `unavailable`
+  ("Photos aren't available right now"), not as a refused photo.
+
 ## 0.28.3 (2026-12-18)
 
 - **The photo service saves with the shopper's own token.** It now checks the shopper and writes

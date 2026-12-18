@@ -8,8 +8,9 @@
  *   `auth.customerAccount`. Each service reads the ones it needs and verifies the token with Shopify itself.
  * - **Photo writes** go to the photo service (`profileApi`, `shopper-photo` on Cloud Run), which re-encodes the
  *   upload, puts the files on the CDN and writes the customer metafield with the shopper's own Customer Account
- *   API token (0.28.3: no store credentials). Reading the photo needs no call here: it comes with the customer
- *   (`profilePhoto.ts`).
+ *   API token. The first time a store's shopper uploads, it also creates the store's customer-writable field
+ *   definition, with the store's credentials found by `X-Shopify-App-Id` (0.28.4). Reading the photo needs no
+ *   call here: it comes with the customer (`profilePhoto.ts`).
  * - **Wishlist shares** go to the live backend (`shopperApi`).
  */
 import { getConfig, isConfigured } from './client';
@@ -39,7 +40,10 @@ export type ShopperStoreConfig = () => {
   storefrontAccessToken: string;
   /** The number in `shopify.com/<shopId>/account`; sent as `X-Shopify-Shop-Id`. */
   shopId?: string | null;
-  /** @deprecated 0.28.3: no service needs it any more; ignored. */
+  /**
+   * The app's Apptile id, sent as `X-Shopify-App-Id`. The photo service needs it only for a store's one-time
+   * photo setup (it finds the store's credentials by it); the shopper is still checked with their own token.
+   */
   apptileAppId?: string | null;
 } | null;
 
@@ -79,23 +83,24 @@ function bareDomain(domain: string): string {
   return domain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
 }
 
-/** The headers, from parts already in hand. `X-Shopify-Shop-Id` only with a numeric `shopId`. */
+/** The headers, from parts already in hand. `X-Shopify-Shop-Id` only with a numeric `shopId`, `X-Shopify-App-Id` only with an `apptileAppId`. */
 export function shopperHeaders(parts: {
   storeDomain: string;
   storefrontAccessToken: string;
   token: string;
   kind: ShopperTokenKind;
   shopId?: string | null;
-  /** @deprecated 0.28.3: ignored. */
   apptileAppId?: string | null;
 }): Record<string, string> {
   const shopId = typeof parts.shopId === 'string' ? parts.shopId.trim() : '';
+  const appId = typeof parts.apptileAppId === 'string' ? parts.apptileAppId.trim() : '';
   return {
     'X-Shopify-Store-Domain': bareDomain(parts.storeDomain),
     'X-Shopify-Storefront-Token': parts.storefrontAccessToken,
     'X-Shopper-Token': parts.token,
     'X-Shopper-Token-Kind': parts.kind,
     ...(/^\d{1,20}$/.test(shopId) ? { 'X-Shopify-Shop-Id': shopId } : {}),
+    ...(appId ? { 'X-Shopify-App-Id': appId } : {}),
   };
 }
 
@@ -119,7 +124,7 @@ async function headersForSession(): Promise<Record<string, string> | null> {
   }
   // Signed out, or signed in again another way, while the token was fetched.
   if (!token || connection !== current || current.session.getState().kind !== kind) return null;
-  return shopperHeaders({ storeDomain: store.storeDomain, storefrontAccessToken: store.storefrontAccessToken, shopId: store.shopId, token, kind: shopperTokenKind(kind) });
+  return shopperHeaders({ storeDomain: store.storeDomain, storefrontAccessToken: store.storefrontAccessToken, shopId: store.shopId, apptileAppId: store.apptileAppId, token, kind: shopperTokenKind(kind) });
 }
 
 /**
@@ -159,6 +164,8 @@ const BODY_CODES: Record<string, ShopperErrorCode> = {
   shopper_unauthorized: 'unauthorized',
   unauthorized: 'unauthorized',
   photo_blocked: 'photo_blocked',
+  // The store hasn't had the photo field's one-time setup (shopper-photo README): photos aren't offered there.
+  photos_not_enabled: 'unavailable',
   rate_limited: 'rate_limited',
   too_many_requests: 'rate_limited',
   too_large: 'too_large',
@@ -251,7 +258,7 @@ export function photoFileFor(localUri: string, mimeType?: string | null): { type
 /**
  * The multipart body, one field `photo`. On a phone that is React Native's file part `{ uri, name, type }`, which
  * streams the file from disk; a `blob:` or `data:` URI (the web preview) is read into a Blob first. No
- * Content-Type is set by hand: `fetch` writes the multipart boundary itself.
+ * Content-Type is set by hand: XMLHttpRequest (`sendForm`) writes the multipart boundary itself.
  */
 async function photoForm(localUri: string, file: { type: string; name: string }): Promise<FormData> {
   const FormDataClass = (globalThis as { FormData?: typeof FormData }).FormData;
@@ -303,6 +310,32 @@ type Call = (
 ) => Promise<unknown>;
 
 /**
+ * A multipart body, sent with XMLHttpRequest rather than `fetch`. Expo (the default from SDK 54) replaces the global
+ * `fetch` with its own, which refuses React Native's `{ uri, name, type }` file part ("Unsupported FormDataPart
+ * implementation"), so a photo never left the phone. React Native's XMLHttpRequest is left in place and streams that
+ * part from disk; a browser's takes the web preview's Blob. Never rejects for an HTTP status, only for no answer.
+ */
+function sendForm(
+  method: string,
+  url: string,
+  headers: Record<string, string>,
+  form: FormData,
+  limitMs: number,
+): Promise<{ status: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(method, url);
+    for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
+    xhr.timeout = limitMs;
+    xhr.onload = () => resolve({ status: xhr.status, text: typeof xhr.responseText === 'string' ? xhr.responseText : '' });
+    xhr.onerror = () => reject(new Error('Network request failed'));
+    xhr.ontimeout = () => reject(new Error(`No answer in ${limitMs} ms`));
+    xhr.onabort = () => reject(new Error('Upload aborted'));
+    xhr.send(form);
+  });
+}
+
+/**
  * One call with headers read just now. A 401 renews a Shopify sign-in's token once and sends again; nothing here
  * signs anyone out (a service also answers 401 for a store it can't verify). Every failure is a `ShopperError`.
  */
@@ -324,19 +357,28 @@ function requester(options: ShopperClientOptions): Call {
     const timer = controller ? setTimeout(() => controller.abort(), limitMs) : null;
     try {
       const payload = body ? await body() : undefined;
-      const res = await fetch(`${base}${path}`, {
-        method,
-        headers: {
-          Accept: 'application/json',
-          // JSON says so; a FormData body gets its multipart type and boundary from fetch.
-          ...(typeof payload === 'string' ? { 'Content-Type': 'application/json' } : {}),
-          ...auth,
-        },
-        body: payload,
-        ...(controller ? { signal: controller.signal } : {}),
-      });
+      const url = `${base}${path}`;
+      const sent = {
+        Accept: 'application/json',
+        // JSON says so; a FormData body gets its multipart type and boundary from fetch or XMLHttpRequest.
+        ...(typeof payload === 'string' ? { 'Content-Type': 'application/json' } : {}),
+        ...auth,
+      };
+      let status: number;
+      let text: string;
+      if (payload !== undefined && typeof payload !== 'string' && typeof XMLHttpRequest === 'function') {
+        ({ status, text } = await sendForm(method, url, sent, payload, limitMs));
+      } else {
+        const res = await fetch(url, {
+          method,
+          headers: sent,
+          body: payload,
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+        status = res.status;
+        text = typeof res.text === 'function' ? await res.text() : '';
+      }
       let parsed: unknown = null;
-      const text = typeof res.text === 'function' ? await res.text() : '';
       if (text) {
         try {
           parsed = JSON.parse(text);
@@ -344,7 +386,7 @@ function requester(options: ShopperClientOptions): Call {
           parsed = { message: text.slice(0, 200) };
         }
       }
-      return { status: res.status, ok: res.ok, body: parsed };
+      return { status, ok: status >= 200 && status < 300, body: parsed };
     } catch (error) {
       if (error instanceof ShopperError) throw error;
       throw new ShopperError('network', `${method} ${path}: ${describe(error)}`);

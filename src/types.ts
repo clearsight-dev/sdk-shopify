@@ -1748,7 +1748,10 @@ export interface ShopperApiOptions {
 export interface ProfileApiOptions {
   /** The service's base, with no trailing slash: `https://shopper-photo-638743550702.us-east1.run.app`. */
   baseUrl: string;
-  /** @deprecated 0.28.3: the service needs no app id (it writes with the shopper's own token); ignored. */
+  /**
+   * The app's Apptile id, sent as `X-Shopify-App-Id`. Optional: the service uses it only to set a store up for
+   * photos the first time (with the store's admin token); without it such a store answers "photos aren't available".
+   */
   apptileAppId?: string;
 }
 
