@@ -798,7 +798,7 @@ export interface ShopifyProviderProps {
    * Also adds `X-Shopify-App-Id` to `getShopperAuthHeaders()`. Read at each call.
    */
   profileApi?: ProfileApiOptions;
-  /** Where shopper photos are served from (0.28.0, `avatarUrlFor`). Default `https://cdn.apptile.io`. */
+  /** Where shopper photos are served from (0.28.0, `avatarUrlFor`). Default `https://avatars.apptile.io`. */
   avatarCdnUrl?: string;
 }
 

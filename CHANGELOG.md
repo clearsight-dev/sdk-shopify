@@ -18,7 +18,7 @@
   never overtaken by a re-publish.
 - **New provider props**: `profileApi: { baseUrl, apptileAppId }` (photo writes, e.g.
   `https://shopper-photo-638743550702.us-east1.run.app`), `shopperApi: { baseUrl }` (shares, e.g.
-  `https://live-selling.apptile.io/live-streaming`), `avatarCdnUrl` (default `https://cdn.apptile.io`). Without
+  `https://live-selling.apptile.io/live-streaming`), `avatarCdnUrl` (default `https://avatars.apptile.io`). Without
   `profileApi` the photo is still read, `canEdit` is false and writes reject `unavailable`; without `shopperApi`
   sharing is `unavailable` and nothing is sent. Unset, nothing changes for an app.
 - **`getShopperAuthHeaders()`**, for other SDKs (the live SDK's comments token) and code outside React:

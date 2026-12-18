@@ -17,7 +17,7 @@ import type { AuthMethod, AvatarSize, ShopperPhoto } from './types';
 /** What a valid `pic` looks like: `{shopId}/{customerId}/{version}`. Anything else is ignored. */
 export const SHOPPER_PIC_PATTERN = /^[0-9]{1,20}\/[0-9]{1,20}\/[a-z0-9]{8,16}$/;
 /** Where the photos are served from unless the provider's `avatarCdnUrl` says otherwise. */
-export const DEFAULT_AVATAR_CDN_URL = 'https://cdn.apptile.io';
+export const DEFAULT_AVATAR_CDN_URL = 'https://avatars.apptile.io';
 /** The sizes the CDN keeps, smallest first. */
 export const AVATAR_SIZES: readonly AvatarSize[] = [96, 256, 512];
 

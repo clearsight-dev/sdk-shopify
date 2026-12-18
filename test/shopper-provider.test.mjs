@@ -21,7 +21,7 @@ global.FormData = FakeFormData;
 const SHOP_ID = '68843864220';
 const photoValue = (customer, version) => ({
   pic: `${SHOP_ID}/${customer}/${version}`,
-  urls: { 96: `https://cdn.apptile.io/shopper-avatars/${SHOP_ID}/${customer}/${version}/96.webp`, 256: 'u256', 512: 'u512' },
+  urls: { 96: `https://avatars.apptile.io/shopper-avatars/${SHOP_ID}/${customer}/${version}/96.webp`, 256: 'u256', 512: 'u512' },
   updatedAt: '2026-12-16T10:00:00Z',
 });
 const money = { amount: '10.00', currencyCode: 'USD' };
@@ -130,7 +130,7 @@ await t.check('a password sign-in brings the photo from the Storefront profileâ€
   assert.ok(sentProfileQueries.at(-1).includes('apptileProfilePhoto: metafield(namespace: "apptile", key: "profile_photo") { value }'));
   assert.equal(profile.status, 'ready');
   assert.equal(profile.pic, `${SHOP_ID}/9/pwpwpwpw`);
-  assert.equal(profile.avatarUrl(96), `https://cdn.apptile.io/shopper-avatars/${SHOP_ID}/9/pwpwpwpw/96.webp`);
+  assert.equal(profile.avatarUrl(96), `https://avatars.apptile.io/shopper-avatars/${SHOP_ID}/9/pwpwpwpw/96.webp`);
   assert.deepEqual(api.customer.customer.profilePhoto, storefrontPhoto);
   assert.equal('apptileProfilePhoto' in api.customer.customer, false, 'the alias is not left on the customer');
 });
