@@ -8,7 +8,8 @@
  *   on the customer (product by product, the latest add or removal wins) and answers the result, which becomes
  *   this phone's list. Coming back to the foreground syncs again when the last sync is 5 minutes old.
  * - Nothing syncs until the favourites have been read from the device (the first `changed()` after that starts it).
- * - One sync at a time; a change made while one is on its way is sent after it.
+ * - One sync at a time; a change made while one is on its way is sent after it. An answer to a list that changed
+ *   while it was on its way isn't taken (it would undo that change): the next sync sends the new list instead.
  * - A store that can't keep favourites (`unavailable`), or a token the service refused (`unauthorized`), stops
  *   syncing until the next sign-in; anything else is tried again on the next change or foreground.
  *
@@ -132,8 +133,15 @@ export function createWishlistSyncStore(deps: WishlistSyncStoreDeps): WishlistSy
     publish({ syncing: true });
     const run = (async () => {
       try {
-        const answer = await client.putWishlist(deps.list());
+        const sent = deps.list();
+        const sentKey = syncKey(sent);
+        const answer = await client.putWishlist(sent);
         if (mine !== generation) return;
+        // Changed meanwhile: taking the answer would drop that change. The service has what was sent; send again.
+        if (syncKey(deps.list()) !== sentKey) {
+          again = true;
+          return;
+        }
         await deps.apply(answer.list);
         if (mine !== generation) return;
         syncedKey = syncKey(deps.list());
@@ -144,8 +152,11 @@ export function createWishlistSyncStore(deps: WishlistSyncStoreDeps): WishlistSy
         }
         throw error;
       } finally {
-        running = null;
-        if (mine === generation) publish({ syncing: false });
+        // A sign-in meanwhile cleared it, and another customer's sync may be running now.
+        if (mine === generation) {
+          running = null;
+          publish({ syncing: false });
+        }
         if (again && mine === generation) {
           again = false;
           schedule();

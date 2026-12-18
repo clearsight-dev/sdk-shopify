@@ -9,7 +9,7 @@
  *   `WISHLIST_SHARE_MAX_ITEMS` the store still sells (product cards, the shopper's first name and photo), and
  *   answers the link.
  * - **It follows the favourites**: while a share exists, a change re-publishes it `WISHLIST_SHARE_DEBOUNCE_MS`
- *   (10 s) after the last change. An empty list isn't published (the backend takes 1–200): the page keeps the
+ *   (10 s) after the last change. An empty list isn't published (the service takes 1–100): the page keeps the
  *   last list until there are favourites again, or the shopper stops sharing.
  * - **Loaded on sign-in** (`GET`), and kept per customer in the provider's `storage` with the ids last
  *   published, so a change made just before the app closed (or offline) is published at the next launch.
@@ -22,6 +22,7 @@
 import type { WishlistShareClient } from './shopper';
 import type { WishlistRemoval, WishlistSyncedItem } from './types';
 import { featureStatus, numericCustomerId, type ShopperSessionView } from './shopperProfile';
+import { syncKey } from './wishlistSync';
 import { ShopperError } from './types';
 import type { ShopperFeatureStatus, WishlistShare, WishlistStorageAdapter } from './types';
 
@@ -232,12 +233,13 @@ export function createWishlistShareStore(deps: WishlistShareStoreDeps): Wishlist
       // Stopped, or signed out, while it waited.
       if (mine !== generation || myEpoch !== epoch || !state.share) return;
       try {
-        const { share, list } = await client.putShare(deps.list());
+        const sent = deps.list();
+        const { share, list } = await client.putShare(sent);
         if (mine !== generation || myEpoch !== epoch) return;
         published = ids;
         publish({ share });
         persist(customerId);
-        if (list) deps.applySynced?.(list);
+        if (list && syncKey(deps.list()) === syncKey(sent)) deps.applySynced?.(list);
       } catch (error) {
         // Tried again on the next change, or when the app comes back to the foreground.
         deps.onError?.(error);
@@ -268,8 +270,8 @@ export function createWishlistShareStore(deps: WishlistShareStoreDeps): Wishlist
   }
 
   function refresh(): Promise<WishlistShare | null> {
-    const client = deps.client();
-    if (!client) return Promise.reject(new ShopperError('unavailable', 'ShopifyProvider has no profileApi'));
+    const client = state.available ? deps.client() : null;
+    if (!client) return Promise.reject(new ShopperError('unavailable', 'No profileApi, or not a Shopify sign-in'));
     const customerId = state.customerId;
     if (!state.signedIn || !customerId) return Promise.reject(new ShopperError('unauthorized', 'No signed-in shopper'));
     const mine = generation;
@@ -363,8 +365,8 @@ export function createWishlistShareStore(deps: WishlistShareStoreDeps): Wishlist
       schedule();
     },
     shareWishlist() {
-      const client = deps.client();
-      if (!client) return Promise.reject(new ShopperError('unavailable', 'ShopifyProvider has no profileApi'));
+      const client = state.available ? deps.client() : null;
+      if (!client) return Promise.reject(new ShopperError('unavailable', 'No profileApi, or not a Shopify sign-in'));
       const customerId = state.customerId;
       if (!state.signedIn || !customerId) return Promise.reject(new ShopperError('unauthorized', 'No signed-in shopper'));
       const ids = latest;
@@ -373,12 +375,14 @@ export function createWishlistShareStore(deps: WishlistShareStoreDeps): Wishlist
       const mine = generation;
       return saving(enqueue(async () => {
         if (mine !== generation) throw new ShopperError('unauthorized', 'The shopper signed out');
-        const { share, list } = await client.putShare(deps.list());
+        const sent = deps.list();
+        const { share, list } = await client.putShare(sent);
         if (mine === generation) {
           published = ids;
           publish({ share, known: true, failed: false });
           persist(customerId);
-          if (list) deps.applySynced?.(list);
+          // Not when the favourites changed meanwhile: that change would be undone (the sync sends it).
+          if (list && syncKey(deps.list()) === syncKey(sent)) deps.applySynced?.(list);
           // Favourites that changed while it was on its way.
           schedule();
         }
@@ -386,8 +390,8 @@ export function createWishlistShareStore(deps: WishlistShareStoreDeps): Wishlist
       }));
     },
     stopSharing() {
-      const client = deps.client();
-      if (!client) return Promise.reject(new ShopperError('unavailable', 'ShopifyProvider has no profileApi'));
+      const client = state.available ? deps.client() : null;
+      if (!client) return Promise.reject(new ShopperError('unavailable', 'No profileApi, or not a Shopify sign-in'));
       const customerId = state.customerId;
       if (!state.signedIn || !customerId) return Promise.reject(new ShopperError('unauthorized', 'No signed-in shopper'));
       cancelTimer();

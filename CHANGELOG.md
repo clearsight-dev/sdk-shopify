@@ -19,7 +19,12 @@
   `title` is ignored.
 - **Reading a shared wishlist**: `wishlistShareCodeFrom(url)`, `fetchSharedWishlist(code, { baseUrl, shopId })`,
   `fetchSharedProducts(ids)`, and the hook `useSharedWishlist(code)` (the snapshot at once, then live products).
-- **Sharing needs a Shopify sign-in** (as photo writes do): `unavailable` for an email and password session.
+- **Sharing needs a Shopify sign-in** (as photo writes do): `unavailable` for an email and password session,
+  and `shareWishlist()` / `stopSharing()` reject `unavailable` there without sending anything.
+- A favourite saved or removed while a sync or a share is on its way isn't undone by that call's answer: an
+  answer to a list that has changed since is not taken, and the next sync sends the new list.
+- Snapshot cards carry `onWeb` (false for a product only the app sells); the store's Wishlist page leaves those
+  out, an app shows them.
 - `wishlist_not_enabled` and `sharing_not_enabled` from the service are reported as `unavailable`; a share with
   nothing the store still sells as `empty`.
 
