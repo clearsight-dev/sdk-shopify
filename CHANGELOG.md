@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.29.0 (unreleased)
+## 0.29.0 (2026-12-18)
 
 - **Everything goes to Apptile's shopper service** (`profileApi`, now `shopper-actions` on Cloud Run): photos as
   before, plus favourites and shares. `shopperApi` is ignored; the live backend's share routes are no longer used.
