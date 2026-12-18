@@ -314,8 +314,31 @@ type Call = (
  * `fetch` with its own, which refuses React Native's `{ uri, name, type }` file part ("Unsupported FormDataPart
  * implementation"), so a photo never left the phone. React Native's XMLHttpRequest is left in place and streams that
  * part from disk; a browser's takes the web preview's Blob. Never rejects for an HTTP status, only for no answer.
+ *
+ * A connection error is tried once more, on a new connection: iOS can fail a reused HTTP/3 connection that sat idle
+ * (seen as POSIX 40, "Message too long", with nothing sent) and doesn't retry an upload with a streamed body itself.
+ * A photo sent twice is harmless: the service keeps the newer one and deletes the other.
  */
-function sendForm(
+async function sendForm(
+  method: string,
+  url: string,
+  headers: Record<string, string>,
+  form: FormData,
+  limitMs: number,
+): Promise<{ status: number; text: string }> {
+  try {
+    return await sendFormOnce(method, url, headers, form, limitMs);
+  } catch (error) {
+    if (!(error instanceof ConnectionError)) throw error;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return sendFormOnce(method, url, headers, form, limitMs);
+  }
+}
+
+/** The request never got an answer because the connection failed (not a timeout or an abort). */
+class ConnectionError extends Error {}
+
+function sendFormOnce(
   method: string,
   url: string,
   headers: Record<string, string>,
@@ -328,7 +351,7 @@ function sendForm(
     for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
     xhr.timeout = limitMs;
     xhr.onload = () => resolve({ status: xhr.status, text: typeof xhr.responseText === 'string' ? xhr.responseText : '' });
-    xhr.onerror = () => reject(new Error('Network request failed'));
+    xhr.onerror = () => reject(new ConnectionError('Network request failed'));
     xhr.ontimeout = () => reject(new Error(`No answer in ${limitMs} ms`));
     xhr.onabort = () => reject(new Error('Upload aborted'));
     xhr.send(form);

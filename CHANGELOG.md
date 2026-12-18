@@ -5,6 +5,8 @@
 - **Photo uploads work on Expo SDK 58.** Expo replaces the app's `fetch` with `expo/fetch`, which rejects React
   Native's `{ uri, name, type }` file parts ("Unsupported FormDataPart implementation"), so no upload left the
   phone. Uploads now go through `XMLHttpRequest`, which Expo leaves alone and which streams the file part.
+  A connection error is tried once more on a new connection: iOS can fail a reused, idle HTTP/3 connection
+  ("Message too long") and doesn't retry a streamed upload itself.
 - **`getShopperAuthHeaders()` sends `X-Shopify-App-Id` again** when `profileApi.apptileAppId` is set. The photo
   service uses it only the first time a store's shopper uploads: Shopify refuses a shopper's write until the
   store has a customer-writable `apptile.profile_photo` definition, and the service creates it with the store's
