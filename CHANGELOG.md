@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.28.0 (2026-12-16)
+## 0.28.0 (2026-12-18)
 
 - **Shopper profile photo: `useShopperProfile()`** → `{ status, photo, pic, canEdit, avatarUrl(size),
   setPhoto(localUri, mimeType?), removePhoto(), refresh() }`. The photo is the shopper's Shopify customer metafield
