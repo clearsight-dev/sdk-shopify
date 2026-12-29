@@ -5,7 +5,8 @@
 // of 25, while adding a 26th different variant does not. The projected count
 // only grows for inputs that would open a NEW line — an add that merges into an
 // existing one is free.
-import type { Cart, CartLineInput, CartPolicy } from './types';
+import { readOrderLimits } from './orderLimits';
+import type { Cart, CartLineInput, CartPolicy, OrderLimits } from './types';
 
 interface PolicyState {
   policy: CartPolicy;
@@ -27,6 +28,11 @@ export function maxLineItems(): number | null {
   const max = state.policy.maxLineItems;
   if (typeof max !== 'number' || !Number.isFinite(max) || max <= 0) return null;
   return Math.floor(max);
+}
+
+/** The order limits in force, or null when there are none (0.30.0). Unusable values are dropped, as above. */
+export function orderLimits(): OrderLimits | null {
+  return readOrderLimits(state.policy.orderLimits);
 }
 
 /**

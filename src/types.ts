@@ -126,6 +126,12 @@ export type AlertMessageKey =
    * `ShopifyProvider`'s `reservationExpiredAlert`, 0.19.0).
    */
   | 'cart.reservationExpired'
+  /** An order limit on a product (its tag, or one variant), 0.30.0. `{max}` is the limit, `{product}` its name. */
+  | 'cart.productLimit'
+  /** The most units an order may hold. `{max}` is the limit. */
+  | 'cart.orderItemsLimit'
+  /** The most an order may come to. `{max}` is the amount, as money. */
+  | 'cart.orderValueLimit'
   /** `useOrder().buyAgain()`: everything went back in the cart. */
   | 'orders.boughtAgain'
   /** Some of it did: `{added}` and `{skipped}` are counts. */
@@ -166,6 +172,53 @@ export interface CartPolicy {
    * Omit for no limit.
    */
   maxLineItems?: number;
+  /** How much of something one order may hold (0.30.0): see `OrderLimits`. Omit for no limits. */
+  orderLimits?: OrderLimits | null;
+}
+
+/** At most `max` units of each product carrying `tag`, all its variants together. */
+export interface OrderLimitTagRule {
+  /** The Shopify product tag. Case doesn't matter. */
+  tag: string;
+  max: number;
+}
+
+/**
+ * The merchant's order limits (0.30.0). Each rule is off until it has a value, and the strictest that applies
+ * wins. `src/orderLimits.ts` has the rules.
+ */
+export interface OrderLimits {
+  /** The most the cart's subtotal may come to, in the store's currency. */
+  maxOrderValue?: number | null;
+  /** The most units the whole cart may hold. */
+  maxOrderItems?: number | null;
+  /** The most units of one variant. */
+  maxPerVariant?: number | null;
+  /** The most units of each product with a tag. The tag is read from Shopify when it matters. */
+  byTag?: OrderLimitTagRule[] | null;
+}
+
+/** The order limit an add, an increase or a checkout ran into (`ShopifyEvent.orderLimit`, 0.30.0). */
+export interface OrderLimitHit {
+  /** Which rule: a product's tag, one variant, the cart's units, or the cart's value. */
+  kind: 'tag' | 'variant' | 'items' | 'value';
+  /** The rule's number: units, or an amount in the cart's currency for `value`. */
+  max: number;
+  /** The tag, for `kind: 'tag'`. */
+  tag: string | null;
+  /** Units already in the cart that the rule counts (for `value`, all of them). */
+  inCart: number;
+  /** An add or increase that was refused, or a checkout that was held back. */
+  at: 'add' | 'checkout';
+  /** Units the shopper asked for; 0 at checkout. */
+  requested: number;
+  /** The variant concerned; null at checkout for a rule on the whole cart, and so are the fields below. */
+  variantId: string | null;
+  product: { id: string; title: string; handle: string } | null;
+  /** The variant's picture, or its product's. */
+  image: Image | null;
+  price: Money | null;
+  compareAtPrice: Money | null;
 }
 
 // Money / images
@@ -272,7 +325,8 @@ export interface StandaloneVariant extends ProductVariant {
 
 export interface ShopifyVariantsAPI {
   /** Anything unreadable — deleted, or invisible to the token — is dropped, not returned as a hole. */
-  byIds(ids: string[], opts?: { batchSize?: number } & ImageOptions): Promise<StandaloneVariant[]>;
+  /** `fresh` skips a recent cached answer (0.30.0). */
+  byIds(ids: string[], opts?: { batchSize?: number; fresh?: boolean } & ImageOptions): Promise<StandaloneVariant[]>;
 }
 
 export interface Product {
@@ -515,6 +569,11 @@ export interface CartLineInput {
    * Omitted or null: no ceiling.
    */
   maxQuantity?: number | null;
+  /**
+   * The variant's product, when the caller has it (0.30.0): an order limit counts a product's units, and
+   * knowing the product saves asking Shopify before an add that can't pass one. Never sent to Shopify.
+   */
+  productId?: string | null;
   /** Where the units came from, for `ShopifyProviderProps.attribution`. Never sent to Shopify. */
   source?: AttributionSource;
 }
@@ -594,8 +653,9 @@ export type MaybePromise<T> = T | Promise<T>;
 /**
  * `stock`: the add would pass the variant's stock (`CartLineInput.maxQuantity`), checked before the write.
  * `clamped`: Shopify accepted the add but added nothing, its silent answer to an add past the stock (0.13.1).
+ * `orderLimit`: one of the merchant's order limits (`CartPolicy.orderLimits`); `orderLimit` says which (0.30.0).
  */
-export type CartRejectionReason = 'guard' | 'limit' | 'stock' | 'outOfStock' | 'no-cart' | 'clamped';
+export type CartRejectionReason = 'guard' | 'limit' | 'orderLimit' | 'stock' | 'outOfStock' | 'no-cart' | 'clamped';
 
 /**
  * The outcome of a cart write. Returned instead of a bare boolean so a caller
@@ -619,6 +679,8 @@ export interface CartWriteResult {
    * clamp, 0 is `reason: 'clamped'`. Absent when nothing was written.
    */
   landedQuantity?: number;
+  /** The order limit that refused the add, on `reason: 'orderLimit'` (0.30.0). */
+  orderLimit?: OrderLimitHit;
 }
 
 /** What one add input asked for and what really landed (0.13.1). */

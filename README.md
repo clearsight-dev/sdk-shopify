@@ -1052,11 +1052,43 @@ const result = await cart.addLine({ merchandiseId, quantity: 1 });
 if (!result.ok && result.reason === 'limit') { /* result.message is ready to show */ }
 ```
 
-`reason` is `'guard'` (a `cartGuard` veto), `'limit'`, or `'no-cart'`. An
+`reason` is `'guard'` (a `cartGuard` veto), `'limit'`, `'orderLimit'` (below), or `'no-cart'`. An
 unsellable line still throws — `cart:outOfStock` fires on the way out.
 
 > **Breaking from 0.1.x:** `addLine` used to return `boolean`. An object is always
 > truthy, so `if (await addLine(...))` no longer detects a refusal — read `.ok`.
+
+### Order limits
+
+`cartPolicy.orderLimits` limits **units**: how much of something one order may hold. Publish it at
+`settings.cart.orderLimits` and pass it to `useAlertSettings`:
+
+```tsx
+const orderLimits = useLL(ORDER_LIMITS_SETTING_PATH);
+const props = useAlertSettings({ alerts, maxLineItems, orderLimits, show: showToast, showOrderLimit: openLimitSheet });
+```
+
+```json
+{ "byTag": [{ "tag": "limite-3", "max": 3 }], "maxPerVariant": null, "maxOrderItems": null, "maxOrderValue": null }
+```
+
+| Rule | Limits | Alert |
+| --- | --- | --- |
+| `byTag` | Units of each product with that Shopify tag, its variants together | `cart.productLimit` |
+| `maxPerVariant` | Units of one variant | `cart.productLimit` |
+| `maxOrderItems` | Units in the whole cart | `cart.orderItemsLimit` |
+| `maxOrderValue` | The cart's subtotal | `cart.orderValueLimit` |
+
+An empty rule is off, and the strictest that applies wins. An add past a limit is refused whole
+(`reason: 'orderLimit'`, `updateLine` answers `false`); a batch (`addLines`, Buy again) puts in what still fits.
+`useCheckout().start()` answers `overLimit` for a cart that broke a limit since: a tag added later, or units
+from another phone. Each raises `cart:orderLimit` with `orderLimit`, everything a sheet shows: `max`, `inCart`,
+`product`, `image`, `price`, `compareAtPrice`, and `at` (`add` or `checkout`). Without `showOrderLimit` the alert
+is a toast. `{max}` and `{product}` are filled into the message.
+
+The tag is read from Shopify when an add would pass the limit, so it may change through the day. When it can't be
+read (offline, or 4 seconds pass) the add goes ahead. This is the app's check, not the website's: a limit that
+must hold everywhere also needs a Shopify checkout validation.
 
 ### Cart guard (`cartGuard`)
 

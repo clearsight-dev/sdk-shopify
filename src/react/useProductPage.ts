@@ -221,6 +221,8 @@ export interface AddToCartInput {
 }
 
 export interface UseAddToCartOptions extends AddToCartInput {
+  /** The variant's product, for the merchant's order limits (`CartLineInput.productId`, 0.30.0). */
+  productId?: string | null;
   /** The most of the variant the cart may hold (default: its stock, `stockCeiling`). null: no ceiling. */
   maxQuantity?: (variant: ProductVariant) => number | null;
   onAdded?: (result: AddToCartResult) => void;
@@ -260,6 +262,7 @@ export function useAddToCart(variant: ProductVariant | null | undefined, options
       try {
         const result = await addLine({
           merchandiseId: variant.id,
+          productId: o.productId,
           quantity: input.quantity ?? o.quantity ?? 1,
           attributes: input.attributes ?? o.attributes,
           sellingPlanId: input.sellingPlanId ?? o.sellingPlanId,
@@ -467,6 +470,7 @@ export function useProductPage(handle: string | null | undefined, options: UsePr
   onAddedRef.current = options.onAdded;
   const cart = useAddToCart(selection.variant, {
     ...options,
+    productId: product?.id,
     onAdded: (result) => onAddedRef.current?.(result, addedOf.current),
   });
   const wishlist = useWishlist();

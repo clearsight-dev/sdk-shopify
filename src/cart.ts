@@ -136,8 +136,8 @@ export function toLineSnapshot(cart: Cart): CartLineSnapshot[] {
     }));
 }
 
-// Shopify rejects an unknown CartLineInput field, so the SDK-only `source` and `maxQuantity` never go on the wire.
-const toShopifyLines = (lines?: CartLineInput[]) => lines?.map(({ source: _source, maxQuantity: _ceiling, ...line }) => line);
+// Shopify rejects an unknown CartLineInput field, so the SDK-only `source`, `maxQuantity` and `productId` never go on the wire.
+const toShopifyLines = (lines?: CartLineInput[]) => lines?.map(({ source: _source, maxQuantity: _ceiling, productId: _product, ...line }) => line);
 
 /**
  * Whether a gift card's last characters (`AppliedGiftCard.lastCharacters`, `TileCreditRedeemResult.last4`)

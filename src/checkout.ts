@@ -132,9 +132,11 @@ true;
  *   A read that fails isn't this: checkout goes on with the cart already loaded (see `prepareCheckout`).
  * - `lapsedHold`: a line's reservation has run out (`hasLapsedHold`). Shopify would empty that line
  *   during checkout, so the shopper goes back to the cart, which explains it.
+ * - `overLimit`: the cart breaks one of the merchant's order limits (0.30.0): a tag that arrived after the
+ *   units did, or a cart from another phone. `cart:orderLimit` has said so; the shopper takes some out.
  * - `failed`: something unexpected threw. The shopper stays where they are.
  */
-export type CheckoutPreparation = "ready" | "empty" | "lapsedHold" | "failed";
+export type CheckoutPreparation = "ready" | "empty" | "lapsedHold" | "overLimit" | "failed";
 
 export interface PrepareCheckoutOptions {
   /**
@@ -213,6 +215,11 @@ export interface CheckoutPreparationSteps {
    * Left out, the step is skipped. True when it does.
    */
   ensureCartAttributes?: () => Promise<boolean>;
+  /**
+   * True when the cart breaks an order limit, once the shopper has been told (0.30.0). Left out, or one that
+   * fails, checkout goes on.
+   */
+  breaksOrderLimit?: (cart: Cart) => Promise<boolean>;
   /** How long each labelling step may take, in ms. Default `CHECKOUT_LABEL_STEP_TIMEOUT_MS`. */
   labelStepTimeoutMs?: number;
 }
@@ -325,6 +332,7 @@ async function labelCart(steps: CheckoutPreparationSteps): Promise<void> {
  *    Decided 2026-10-06 by the Head of Engineering: "Carry on". Until then a failed read (offline)
  *    counted as no cart, and amore-v2 told the shopper their reservation had run out.
  * 2. **A lapsed reservation** (`options.hasLapsedHold`) is `lapsedHold`, and nothing else happens.
+ *    So is **a broken order limit** (`breaksOrderLimit`, 0.30.0): `overLimit`.
  * 3. **Together:** the signed-in shopper is attached (`attachShopper`), and the cart is labelled
  *    (`labelCart`). Neither can stop checkout.
  * 4. **The start is reported** (`reportCheckoutStarted`): a cart gone to checkout reads back empty like
@@ -341,6 +349,7 @@ export async function prepareCheckout(
     const cart = await steps.readCartAgain().catch(() => steps.cartAlreadyLoaded());
     if (!cart || cart.lines.length === 0) return "empty";
     if (options.hasLapsedHold?.(cart.lines)) return "lapsedHold";
+    if (await steps.breaksOrderLimit?.(cart).catch(() => false)) return "overLimit";
     await Promise.all([attachShopper(steps, cart), labelCart(steps)]);
     try {
       await steps.reportCheckoutStarted();
