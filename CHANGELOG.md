@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.30.0 (unreleased)
+
+- **Order limits** (`cartPolicy.orderLimits`, `settings.cart.orderLimits` in the Live Layer): the most units of each
+  product with a Shopify tag (`byTag`), of one variant, of the whole order, and the most an order may come to. Every
+  rule is off until it has a value, and an app that sets none behaves as before.
+- Checked before every add and increase, and by `useCheckout().prepare`. The tag is read from Shopify at that moment,
+  so a tag that comes and goes through the day is followed; one that can't be read lets the add through.
+- A refusal is `reason: 'orderLimit'` and the event `cart:orderLimit`, both with `orderLimit`: the rule, and the
+  product's name, picture and prices. `useAlertSettings` takes `orderLimits` and `showOrderLimit`.
+- Three new alerts: `cart.productLimit`, `cart.orderItemsLimit`, `cart.orderValueLimit`.
+- `useCheckout().prepare` can answer `overLimit`. `addLine` takes `productId`; `variants.byIds` takes `fresh`.
+
 ## 0.29.0 (2026-12-18)
 
 - **Everything goes to Apptile's shopper service** (`profileApi`, now `shopper-actions` on Cloud Run): photos as

@@ -226,6 +226,7 @@ function ShopifyWithAlerts({ children }) {
 | `''` (merchant cleared the field) | That alert is **silenced** |
 | Absent / not a string | The SDK's default copy |
 | `maxLineItems` 1–100 | The cart limit (distinct lines, not units) |
+| `orderLimits` (`settings.cart.orderLimits`) | Limits on units, by tag, variant or order: README, "Order limits" |
 | Anything else | No limit |
 
 `onEvent` keeps one identity, so passing a new `show` arrow each render rebuilds nothing. Without React: `readAlertSettings(tree)`, `readCartPolicy(value)`.

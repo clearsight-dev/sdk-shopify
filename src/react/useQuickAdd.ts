@@ -71,6 +71,7 @@ export function useQuickAdd(options: UseQuickAddOptions = {}): QuickAdd {
         try {
           const result = await addLine({
             merchandiseId: onlyVariant.id,
+            productId: product.id,
             quantity: 1,
             maxQuantity: stockCeiling(onlyVariant),
             attributes,

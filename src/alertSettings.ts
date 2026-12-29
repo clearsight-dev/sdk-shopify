@@ -11,6 +11,7 @@
 // render blank. Here the panel is explicit: a field published as `''` means the
 // merchant cleared it, so that alert is silenced (no toast at all), while a field
 // never published keeps the default.
+import { readOrderLimits } from './orderLimits';
 import type { AlertMessageKey, AlertMessages, CartPolicy } from './types';
 
 /** The Live Layer subtree holding every alert's copy. */
@@ -43,6 +44,9 @@ export const ALERT_SETTING_FIELDS: Readonly<Record<AlertMessageKey, readonly [gr
   'checkout.couldNotStart': ['checkout', 'couldNotStart'],
   'cart.updateFailed': ['cart', 'updateFailed'],
   'cart.reservationExpired': ['cart', 'reservationExpired'],
+  'cart.productLimit': ['cart', 'productLimit'],
+  'cart.orderItemsLimit': ['cart', 'orderItemsLimit'],
+  'cart.orderValueLimit': ['cart', 'orderValueLimit'],
   'orders.boughtAgain': ['orders', 'boughtAgain'],
   'orders.boughtAgainPartly': ['orders', 'boughtAgainPartly'],
   'orders.nothingToBuyAgain': ['orders', 'nothingToBuyAgain'],
@@ -102,9 +106,14 @@ export function readAlertSettings(alerts: unknown): AlertSettings {
 /**
  * The cart policy from `settings.cart.maxLineItems`. The panel's number field may
  * publish a string; a value outside 1–100 would either block every add or mean
- * nothing, so it is ignored.
+ * nothing, so it is ignored. `orderLimits` is `settings.cart.orderLimits` (`readOrderLimits`, 0.30.0).
  */
-export function readCartPolicy(maxLineItems: unknown): CartPolicy {
+export function readCartPolicy(maxLineItems: unknown, orderLimits?: unknown): CartPolicy {
+  const limits = readOrderLimits(orderLimits);
+  return { ...readLineLimit(maxLineItems), ...(limits ? { orderLimits: limits } : {}) };
+}
+
+function readLineLimit(maxLineItems: unknown): CartPolicy {
   const n = typeof maxLineItems === 'string' ? Number.parseInt(maxLineItems, 10) : maxLineItems;
   if (typeof n !== 'number' || !Number.isFinite(n)) return {};
   if (n < MAX_LINE_ITEMS_RANGE.min || n > MAX_LINE_ITEMS_RANGE.max) return {};

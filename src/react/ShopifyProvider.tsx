@@ -27,8 +27,11 @@ import {
   type LinkTagOptions,
   type SavedLinkTags,
 } from "../linkTags";
-import { wouldExceedLineLimit, maxLineItems } from "../cartPolicy";
+import { wouldExceedLineLimit, maxLineItems, orderLimits } from "../cartPolicy";
+import { judgeAdds, limitBrokenBy, variantsToRead, variantsToReadAtCheckout, type OrderLimitAdd, type OrderLimitVariants, type OrderLimitVerdict } from "../orderLimits";
+import { formatMoney } from "../money";
 import { quantityInCart, withinCeiling } from "../productPage";
+import { CARD_IMAGE } from "../images";
 import { isMissingCartError, isOutOfStockError, isUserErrorRejection } from "../errors";
 import { fillMessage, limitExceededMessage, message, setMessageResolver } from "../messages";
 import { setStoreWebDomains } from "../storeLinks";
@@ -64,6 +67,7 @@ import type {
   CartLineInput,
   CartLineUpdateInput,
   CartPolicy,
+  OrderLimitHit,
   CartWriteResult,
   Customer,
   DeliveryChoice,
@@ -141,7 +145,7 @@ interface CartState {
    */
   addLinesDetailed:   (inputs: CartLineInput[], options?: { quiet?: boolean }) => Promise<CartLinesWriteResult>;
   /**
-   * `false` when a `cartGuard` cancelled the increase. `attributes` REPLACE the line's set —
+   * `false` when a `cartGuard` cancelled the increase, or an order limit refused it (`cart:orderLimit`, 0.30.0). `attributes` REPLACE the line's set —
    * Shopify does not merge them — so omit the argument to leave them untouched. `opts.source` is
    * where an increase came from, for `attribution` (default `app`).
    */
@@ -332,7 +336,7 @@ interface CheckoutState {
    * (`options.hasLapsedHold`), attaches the signed-in shopper with the cart's country, lands the
    * cart's attribution and the provider's `cartAttributes` (with 0.9.1's attribution), and reports
    * the start. Answers `ready`,
-   * `empty`, `lapsedHold` or `failed` (`prepareCheckout` in `../checkout` has the rule). Never throws.
+   * `empty`, `lapsedHold`, `overLimit` or `failed` (`prepareCheckout` in `../checkout` has the rule). Never throws.
    * Going to the checkout page is the app's, on `ready`.
    */
   prepare: (options?: PrepareCheckoutOptions) => Promise<CheckoutPreparation>;
@@ -437,6 +441,8 @@ export type ShopifyEventType =
   | "cart:limitExceeded"
   | "cart:stockLimit"
   | "cart:outOfStock"
+  /** One of the merchant's order limits refused an add or an increase, or held back checkout. Carries `orderLimit` (0.30.0). */
+  | "cart:orderLimit"
   | "cart:buyerIdentity"
   /** The stored cart was gone in Shopify (ordered or expired) and a new one took its place. No message. */
   | "cart:recovered"
@@ -521,6 +527,8 @@ export interface ShopifyEvent {
   recovery?: CartRecovery;
   /** On a `cart:stockLimit` raised by a clamp: each add Shopify cut short, with what landed (0.13.1). */
   clamped?: CartAddOutcome[];
+  /** On `cart:orderLimit`: the rule, and the product to show (0.30.0). */
+  orderLimit?: OrderLimitHit;
   /**
    * The signed-in customer, on `auth:loginSuccess` (0.10). Null when their profile hadn't loaded when
    * the sign-in finished: `useCustomer().customer` has it once it does.
@@ -562,6 +570,7 @@ interface EventDetails {
   productId?: string;
   recovery?: CartRecovery;
   clamped?: CartAddOutcome[];
+  orderLimit?: OrderLimitHit;
   shows?: ShowsInCart;
   source?: string;
   /** Values for the message's `{name}` placeholders (`fillMessage`). */
@@ -631,7 +640,47 @@ const EVENT_MESSAGE: Partial<Record<ShopifyEventType, AlertMessageKey>> = {
   "storeCredit:removed": "storeCredit.removed",
 };
 
+/** An order limit's own message: by product, by the cart's units, or by its value. */
+const ORDER_LIMIT_MESSAGE: Record<OrderLimitHit["kind"], AlertMessageKey> = {
+  tag: "cart.productLimit",
+  variant: "cart.productLimit",
+  items: "cart.orderItemsLimit",
+  value: "cart.orderValueLimit",
+};
+
+/** How long an order limit waits for Shopify to say which tags a product has. After it, the write goes ahead. */
+const ORDER_LIMIT_READ_MS = 4000;
+
+const EMPTY_CART: Pick<Cart, "lines"> = { lines: [] };
+
+function orderLimitMessage(hit: OrderLimitHit, cart: Cart | null): string {
+  const currencyCode = cart?.cost?.subtotalAmount?.currencyCode ?? hit.price?.currencyCode;
+  const max = hit.kind === "value" && currencyCode ? formatMoney({ amount: String(hit.max), currencyCode }) : String(hit.max);
+  return fillMessage(message(ORDER_LIMIT_MESSAGE[hit.kind]), { max, product: hit.product?.title ?? "" });
+}
+
+/** The variants as Shopify has them now, by id. Empty when they can't be read in time: the limits then let the write through. */
+async function readForLimits(ids: string[]): Promise<OrderLimitVariants> {
+  if (!ids.length) return new Map();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const read = await Promise.race([
+      shopify.variants.byIds(ids, { fresh: true, imageTransform: CARD_IMAGE }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("timed out")), ORDER_LIMIT_READ_MS);
+      }),
+    ]);
+    return new Map(read.map((variant) => [variant.id, variant]));
+  } catch (readError) {
+    console.warn("[sdk-shopify] order limits: the product's tags couldn't be read; the write goes ahead", readError);
+    return new Map();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const ERROR_EVENTS: ReadonlySet<ShopifyEventType> = new Set<ShopifyEventType>([
+  "cart:orderLimit",
   "cart:limitExceeded",
   "cart:stockLimit",
   "cart:outOfStock",
@@ -886,7 +935,8 @@ export function ShopifyProvider({
   const emit = useCallback((type: ShopifyEventType, details?: EventDetails) => {
     const listener = onEventRef.current;
     if (!listener && eventListeners.current.size === 0) return;
-    const key = details?.silent ? undefined : EVENT_MESSAGE[type];
+    const hit = details?.orderLimit;
+    const key = details?.silent ? undefined : hit ? ORDER_LIMIT_MESSAGE[hit.kind] : EVENT_MESSAGE[type];
     // The session has already taken the new customer when it announces the sign-in.
     const signedIn = type === "auth:loginSuccess" ? sessionRef.current?.getState() : undefined;
     const max = maxLineItems();
@@ -899,7 +949,9 @@ export function ShopifyProvider({
             message:
               type === "cart:limitExceeded" && max !== null
                 ? limitExceededMessage(max)
-                : fillMessage(message(key), details?.fill),
+                : hit
+                  ? orderLimitMessage(hit, cartRef.current)
+                  : fillMessage(message(key), details?.fill),
           }
         : {}),
       ...(details?.error === undefined ? {} : { error: details.error }),
@@ -908,6 +960,7 @@ export function ShopifyProvider({
       ...(details?.productId ? { productId: details.productId } : {}),
       ...(details?.recovery ? { recovery: details.recovery } : {}),
       ...(details?.clamped ? { clamped: details.clamped } : {}),
+      ...(hit ? { orderLimit: hit } : {}),
       ...(details?.shows ? { shows: details.shows } : {}),
       ...(details?.source ? { source: details.source } : {}),
       ...(signedIn ? { customer: signedIn.customer, sessionKind: signedIn.kind } : {}),
@@ -1570,7 +1623,37 @@ export function ShopifyProvider({
     return false;
   }, [emit]);
 
-  const cartAddLine = useCallback(async (input: CartLineInput): Promise<CartWriteResult> => {
+  /**
+   * The merchant's order limits (0.30.0). With any set, one add or increase is judged and written before the
+   * next is judged: the tags are read in between, and a second tap must see what the first one landed. With
+   * none set nothing waits.
+   */
+  const limitTurn = useRef<Promise<unknown>>(Promise.resolve());
+  const inLimitTurn = useCallback(<T,>(work: () => Promise<T>): Promise<T> => {
+    if (!orderLimits()) return work();
+    const turn = limitTurn.current.then(work, work);
+    limitTurn.current = turn.catch(() => undefined);
+    return turn;
+  }, []);
+
+  /** What the limits leave of these adds, in order; null when no limit is set. */
+  const judgeLimits = useCallback(async (adds: OrderLimitAdd[]): Promise<OrderLimitVerdict[] | null> => {
+    const limits = orderLimits();
+    if (!limits) return null;
+    const current = (cartRef.current ?? EMPTY_CART) as Cart;
+    return judgeAdds(current, adds, limits, await readForLimits(variantsToRead(current, adds, limits)));
+  }, []);
+
+  /** For checkout: true when the cart breaks a limit as it stands, which the shopper is told here. */
+  const cartBreaksLimit = useCallback(async (current: Cart): Promise<boolean> => {
+    const limits = orderLimits();
+    if (!limits) return false;
+    const hit = limitBrokenBy(current, limits, await readForLimits(variantsToReadAtCheckout(current, limits)));
+    if (hit) emit("cart:orderLimit", { orderLimit: hit, cart: current });
+    return hit !== null;
+  }, [emit]);
+
+  const cartAddLine = useCallback((input: CartLineInput): Promise<CartWriteResult> => inLimitTurn(async () => {
     // The variant's stock, when the caller knows it: Shopify would accept the
     // add and clamp it silently, so the shopper would be told it worked. Before
     // the guard, so a guard that reserves stock (Cart Hold) never reserves for an
@@ -1578,6 +1661,13 @@ export function ShopifyProvider({
     if (input.maxQuantity != null && !withinCeiling(input.maxQuantity, quantityInCart(cart, input.merchandiseId), input.quantity)) {
       emit("cart:stockLimit");
       return { ok: false, reason: "stock", message: message("cart.noMoreStock"), cart };
+    }
+
+    // The merchant's order limits, before the guard for the same reason. The whole add is refused, not cut.
+    const limitHit = (await judgeLimits([input]))?.[0].hit;
+    if (limitHit) {
+      emit("cart:orderLimit", { orderLimit: limitHit });
+      return { ok: false, reason: "orderLimit", message: orderLimitMessage(limitHit, cartRef.current), cart: cartRef.current, orderLimit: limitHit };
     }
 
     const approved = await approveAdd(input);
@@ -1633,12 +1723,12 @@ export function ShopifyProvider({
     } finally {
       setCartLoad(false);
     }
-  }, [cart, approveAdd, releaseRejected, announceLanded, ensureCartId, persistCart, emit, reportCartFailure, addMeasured, recovery, recorder]);
+  }), [inLimitTurn, judgeLimits, cart, approveAdd, releaseRejected, announceLanded, ensureCartId, persistCart, emit, reportCartFailure, addMeasured, recovery, recorder]);
 
-  const cartAddLinesDetailed = useCallback(async (
+  const cartAddLinesDetailed = useCallback((
     requested: CartLineInput[],
     options?: { quiet?: boolean },
-  ): Promise<CartLinesWriteResult> => {
+  ): Promise<CartLinesWriteResult> => inLimitTurn(async () => {
     const outcomes = (landedFor: (index: number) => number): CartAddOutcome[] =>
       requested.map((input, index) => ({
         merchandiseId: input.merchandiseId,
@@ -1647,7 +1737,26 @@ export function ShopifyProvider({
       }));
     if (requested.length === 0) return { ok: true, cart, landedQuantity: 0, lines: [] };
     // Vetted up front so a guard's veto does not cost the other lines their fast path.
-    const approvals = await Promise.all(requested.map((input) => approveAdd(input, options)));
+    // The order limits cut a batch rather than refuse it: Buy again puts back what still fits.
+    const verdicts = await judgeLimits(requested);
+    const limitHit = verdicts?.find((verdict) => verdict.hit)?.hit ?? null;
+    if (limitHit && !options?.quiet) emit("cart:orderLimit", { orderLimit: limitHit });
+    const allowed = requested.map((input, index) => {
+      const units = verdicts?.[index].allowed ?? input.quantity;
+      return units === input.quantity ? input : { ...input, quantity: units };
+    });
+    if (limitHit && allowed.every((input) => input.quantity <= 0)) {
+      return {
+        ok: false,
+        reason: "orderLimit",
+        message: orderLimitMessage(limitHit, cartRef.current),
+        cart: cartRef.current,
+        orderLimit: limitHit,
+        landedQuantity: 0,
+        lines: outcomes(() => 0),
+      };
+    }
+    const approvals = await Promise.all(allowed.map((input) => (input.quantity > 0 ? approveAdd(input, options) : null)));
     const inputs = approvals.filter((input): input is CartLineInput => input !== null);
     if (inputs.length === 0) return { ok: false, reason: "guard", cart, lines: outcomes(() => 0) };
 
@@ -1753,7 +1862,7 @@ export function ShopifyProvider({
     } finally {
       setCartLoad(false);
     }
-  }, [cart, approveAdd, releaseRejected, announceLanded, ensureCartId, persistCart, emit, reportCartFailure, addMeasured, recovery, recorder]);
+  }), [inLimitTurn, judgeLimits, cart, approveAdd, releaseRejected, announceLanded, ensureCartId, persistCart, emit, reportCartFailure, addMeasured, recovery, recorder]);
 
   const cartAddLines = useCallback(async (
     requested: CartLineInput[],
@@ -1783,16 +1892,30 @@ export function ShopifyProvider({
     }
   }, [cart, persistCart, emit, writeCart]);
 
-  const cartUpdateLine = useCallback(async (
+  const cartUpdateLine = useCallback((
     lineId: string,
     quantity: number,
     attributes?: CartLineAttribute[],
     opts?: { source?: AttributionSource },
-  ): Promise<boolean> => {
+  ): Promise<boolean> => inLimitTurn(async () => {
     if (!cart?.id) return false;
     const guard = guardRef.current;
     const previous = cart.lines.find((line) => line.id === lineId) ?? null;
     const delta = previous ? quantity - previous.quantity : 0;
+
+    // The order limits, before the guard reserves anything. A decrease is always fine. Judged against the line
+    // as it is now, which a tap that waited its turn may find grown already.
+    if (previous && delta > 0) {
+      const now = cartRef.current?.lines.find((line) => line.id === lineId) ?? previous;
+      const more = quantity - now.quantity;
+      const hit = more > 0
+        ? (await judgeLimits([{ merchandiseId: previous.merchandise.id, quantity: more, productId: previous.product?.id }]))?.[0].hit
+        : null;
+      if (hit) {
+        emit("cart:orderLimit", { orderLimit: hit });
+        return false;
+      }
+    }
 
     // Attributes REPLACE the line's set, so the caller's new set keeps the line's private
     // (`_`-prefixed) attributes it didn't mention: those belong to the app's integrations (Cart
@@ -1857,7 +1980,7 @@ export function ShopifyProvider({
       lineLeft?.();
       setCartLoad(false);
     }
-  }, [cart, persistCart, runGuard, releaseRejected, emit, reportCartFailure, writeCart, recovery, recorder, holdWatch]);
+  }), [inLimitTurn, judgeLimits, cart, persistCart, runGuard, releaseRejected, emit, reportCartFailure, writeCart, recovery, recorder, holdWatch]);
 
   const cartRemoveLine = useCallback(async (lineId: string) => {
     if (!cart?.id) return;
@@ -2161,6 +2284,7 @@ export function ShopifyProvider({
         })) ?? null
         : undefined,
       reportCheckoutStarted: checkoutStarted,
+      breaksOrderLimit: cartBreaksLimit,
       // The cart's attribution lands first, then the provider's own cartAttributes (Freckled Poppy's
       // labelCartForCheckout). Each queued behind pending cart writes.
       flushAttribution: cartFlushAttribution,
@@ -2175,7 +2299,7 @@ export function ShopifyProvider({
       // The cart extensions answer when the caller doesn't (0.14.0), so every checkout entry waits for a
       // reservation that ran out, whether or not it knows about Cart Hold.
       hasLapsedHold: options?.hasLapsedHold ?? (cartExtensions.length > 0 ? (lines) => hasLapsedHoldIn(lines, cartExtensions) : undefined),
-    }), [cartRefresh, cartSetBuyerIdentity, cartFlushAttribution, cartEnsureAttributes, syncLinkTags, checkoutStarted, sessionState.kind, sessionState.customer?.email, session, cartExtensions]);
+    }), [cartRefresh, cartBreaksLimit, cartSetBuyerIdentity, cartFlushAttribution, cartEnsureAttributes, syncLinkTags, checkoutStarted, sessionState.kind, sessionState.customer?.email, session, cartExtensions]);
 
   // useCartPage's two events (0.14.0): the analytics SDK reports them (view cart; initiate checkout).
   const reportCartViewed = useCallback((viewedCart: Cart | null) => {

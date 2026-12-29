@@ -152,7 +152,9 @@ export {
   maxLineItems,
   projectedLineCount,
   wouldExceedLineLimit,
+  orderLimits,
 } from './cartPolicy';
+export { ORDER_LIMITS_SETTING_PATH, readOrderLimits } from './orderLimits';
 export {
   ALERT_SETTINGS_PATH,
   MAX_LINE_ITEMS_SETTING_PATH,

@@ -174,6 +174,7 @@ export function useWaitlistPage(options: UseWaitlistPageOptions = {}): WaitlistP
         try {
           const result = await addLine({
             merchandiseId: variant.id,
+            productId: variant.product.id,
             quantity: 1,
             // The plan is what makes checkout authorise the payment rather than take it. Otherwise the
             // stock is the ceiling: Shopify would cap an add past it silently, and "Success!" would lie.

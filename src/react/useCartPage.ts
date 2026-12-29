@@ -133,7 +133,7 @@ export function useCartPage(options: UseCartPageOptions = {}): CartPage {
       if (increaseAddsLine(line, extensions)) {
         const linesBefore = new Set((cartRef.current?.lines ?? []).map((cartLine) => cartLine.id));
         void withLineBusy(id, async () => {
-          const result = await addLine({ merchandiseId: line.merchandise.id, quantity: 1, maxQuantity: stockCeiling(line.merchandise) });
+          const result = await addLine({ merchandiseId: line.merchandise.id, productId: line.product?.id, quantity: 1, maxQuantity: stockCeiling(line.merchandise) });
           const added = result.ok ? result.cart?.lines.find((cartLine) => !linesBefore.has(cartLine.id)) : undefined;
           if (added) setJustAddedLineId(added.id);
         });

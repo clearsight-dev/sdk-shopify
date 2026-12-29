@@ -40,6 +40,10 @@ export const DEFAULT_MESSAGES: Readonly<Record<AlertMessageKey, string>> = {
   'cart.updateFailed': "Couldn't update your cart. Try again.",
   // 0.19.0: production's words for a reservation that ran out, as checkout says them.
   'cart.reservationExpired': 'Your reservation expired and the item was released.',
+  // 0.30.0: the merchant's order limits (`orderLimits.ts`).
+  'cart.productLimit': 'Limited to {max} per order',
+  'cart.orderItemsLimit': 'An order can have {max} items at most',
+  'cart.orderValueLimit': 'An order can come to {max} at most',
   'orders.boughtAgain': 'Added to cart',
   'orders.boughtAgainPartly': 'Added {added} to your cart. {skipped} not available right now.',
   'orders.nothingToBuyAgain': "These items aren't available right now.",
