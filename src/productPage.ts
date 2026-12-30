@@ -68,11 +68,15 @@ export function selectionForVariant(variant: ProductVariant | null | undefined):
 }
 
 /**
- * Can't be bought now: no such combination, not for sale, or none left. A variant can be 0 left and
- * still for sale (oversell / pre-order) only if `quantityAvailable` isn't 0, so 0 is treated as gone.
+ * Can't be bought now: no such combination, not for sale, or none left and sold on a pre-order plan.
+ *
+ * At exactly 0 and still for sale, the store ticked "Continue selling when out of stock". Without a plan
+ * the size is bought like any other, as one below 0 always was (0.31.0; until then the product page
+ * offered Notify Me where the product card offered Add to Cart). With a plan it stays "gone" here, and
+ * `purchaseModeFor` offers the pre-order.
  */
 export function isVariantUnavailable(variant: ProductVariant | null | undefined): boolean {
-  return !variant || !variant.availableForSale || variant.quantityAvailable === 0;
+  return !variant || !variant.availableForSale || (variant.quantityAvailable === 0 && !!variant.sellingPlan);
 }
 
 export interface OptionValueState {

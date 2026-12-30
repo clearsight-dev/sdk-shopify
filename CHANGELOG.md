@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.31.0 (unreleased)
+
+- **A size at exactly 0 that Shopify still sells can be bought on the product page.** With "Continue selling when out
+  of stock" ticked, 0 left was treated as sold out (Notify Me) while the product card offered Add to Cart and a size
+  below 0 could be bought. Now it is `buy`, and its option value reads `available: true`. **Pre-orders are unchanged**:
+  a size at 0 with a selling plan is still `unavailable` with mode `preorder`. An app that wants the old rule passes
+  its own `isUnavailable` to `useProductPage`.
+
 ## 0.30.0 (unreleased)
 
 - **Order limits** (`cartPolicy.orderLimits`, `settings.cart.orderLimits` in the Live Layer): the most units of each
