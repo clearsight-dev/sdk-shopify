@@ -134,6 +134,17 @@ await check('option states: each value with what it would select, following the 
   assert.equal(custom.every((s) => s.values.every((v) => v.available)), true, 'a custom availability rule wins');
   assert.equal(states.every((s) => s.values.every((v) => v.preorder === false)), true, 'no plan, no pre-order');
 });
+await check('at exactly 0, "Continue selling when out of stock" decides (0.31.0)', () => {
+  const at0 = (availableForSale) => ({ ...V[0], quantityAvailable: 0, availableForSale });
+  assert.equal(sdk.isVariantUnavailable(at0(true)), false, 'ticked: can be bought, as below 0');
+  assert.equal(sdk.isVariantUnavailable(at0(false)), true, 'not ticked: sold out');
+  assert.equal(sdk.isVariantUnavailable(null), true, 'no such combination');
+  const mode = (variant) => sdk.purchaseModeFor({ status: sdk.isVariantUnavailable(variant) ? 'unavailable' : 'available', variant, canAddMore: true });
+  assert.equal(mode(at0(true)), 'buy');
+  assert.equal(mode(at0(false)), 'soldOut');
+  assert.equal(mode({ ...at0(true), sellingPlan: { id: 'plan', name: 'Pre-order' } }), 'preorder', 'a selling plan still wins');
+  assert.equal(stockCeiling(at0(true)), null, 'and more than one can be added');
+});
 await check('option states: a size sold out on its pre-order plan is a pre-order, oversold too; never when blocked (0.19.0)', () => {
   const PLAN = { id: 'gid://shopify/SellingPlan/1', name: 'Pre-order' };
   const planned = [
